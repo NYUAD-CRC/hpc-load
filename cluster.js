@@ -348,22 +348,44 @@ function accountUserColor(user){
  return accountUserColor.colors.get(user)||'#94a3b8';
 }
 let selectedFairshare=null;
+function fairshareArc(start,end,inner,outer){
+ const point=(angle,radius)=>{const radians=(angle-90)*Math.PI/180;return [170+radius*Math.cos(radians),170+radius*Math.sin(radians)];};
+ const [a,b,c,d]=[point(start,outer),point(end,outer),point(end,inner),point(start,inner)];
+ return `M${a[0]},${a[1]} A${outer},${outer} 0 ${end-start>180?1:0} 1 ${b[0]},${b[1]} L${c[0]},${c[1]} A${inner},${inner} 0 ${end-start>180?1:0} 0 ${d[0]},${d[1]} Z`;
+}
 function renderFairshare(){
- const data=D.fairshare||{},groups=data.groups||[];
+ const data=D.fairshare||{},groups=data.groups||[],overview=data.overview;
  $('fairshare-time').textContent=data.collectedAt?'Slurm snapshot '+new Date(data.collectedAt).toLocaleString():'';
- if(!groups.length){$('fairshare-chart').innerHTML=`<p class="fairshare-empty">${esc(data.error||'Fairshare data unavailable.')}</p>`;$('fairshare-detail').textContent='';return;}
- const bars=row=>`<div class="fairshare-bars" aria-hidden="true"><div class="fairshare-track allocated"><i style="width:${Math.min(100,row.allocated)}%"></i></div><div class="fairshare-track used"><i style="width:${Math.min(100,row.used)}%"></i></div></div>`;
- const label=row=>`${row.allocated.toFixed(1)}% share · ${row.used.toFixed(1)}% usage`;
- $('fairshare-chart').innerHTML=groups.map((group,i)=>`<div class="fairshare-card"><button type="button" class="fairshare-parent" data-parent="${i}" aria-label="${esc(group.name+' · '+label(group)+' · compared with sibling accounts')}"><strong>${esc(group.name)}</strong><div class="fairshare-name"><span>Peer accounts</span><span>${esc(label(group))}</span></div>${bars(group)}</button><div class="fairshare-child-list" aria-label="${esc(group.name)} subaccounts">${group.children.map((child,j)=>`<button type="button" class="fairshare-child" data-parent="${i}" data-child="${j}" aria-label="${esc(group.name+' / '+child.name+' · '+label(child)+' · compared with sibling subaccounts')}"><div class="fairshare-name"><span>${esc(child.name)}</span><span>${esc(label(child))}</span></div>${bars(child)}</button>`).join('')||'<p class="fairshare-empty">No direct subaccounts reported.</p>'}</div></div>`).join('');
- function select(button){
-  const group=groups[Number(button.dataset.parent)],child=button.dataset.child===undefined?null:group.children[Number(button.dataset.child)],row=child||group,scope=child?'within '+group.name:'among '+group.name+' peers',gap=row.used-row.allocated;
-  selectedFairshare=[Number(button.dataset.parent),button.dataset.child===undefined?null:Number(button.dataset.child)];
-  $('fairshare-chart').querySelectorAll('button').forEach(node=>node.classList.toggle('fairshare-selected',node===button));
-  $('fairshare-detail').innerHTML=`<b>${esc(child?group.name+' / '+child.name:group.name)}</b> · Allocated share <b>${row.allocated.toFixed(2)}%</b> · Effective usage <b>${row.used.toFixed(2)}%</b> · ${Math.abs(gap).toFixed(2)} percentage points ${gap>0?'above':gap<0?'below':'at'} share ${esc(scope)}. Raw shares: ${esc(row.rawShares)} · Level fairshare: ${esc(row.levelFS||'—')}.`;
- }
- $('fairshare-chart').querySelectorAll('button').forEach(button=>button.onclick=()=>select(button));
- const chosen=selectedFairshare&&$('fairshare-chart').querySelector(`[data-parent="${selectedFairshare[0]}"]${selectedFairshare[1]===null?':not([data-child])':`[data-child="${selectedFairshare[1]}"]`}`);
- select(chosen||$('fairshare-chart').querySelector('.fairshare-parent'));
+ if(!overview||!overview.children.length){$('fairshare-chart').innerHTML=`<p class="fairshare-empty">${esc(data.error||'NYUAD fairshare data unavailable.')}</p>`;$('fairshare-legend').innerHTML='';$('fairshare-detail').textContent='';return;}
+ const colors={institute:'#43c4b4',engineering:'#f3a35f',science:'#a996eb',collaborator:'#74a9df',humanities:'#e7c873',socialscience:'#df86ae',stern:'#8fbf88',students:'#be9bd0'};
+ const parentColor=name=>colors[name]||'#91a8bf',expanded=new Map(groups.map(group=>[group.name,group]));
+ const childColor=(parent,index)=>{const hue={institute:171,engineering:27,science:259}[parent]||210;return `hsl(${hue},${62+(index%3)*8}%,${38+(index%5)*9}%)`;};
+ const values=mode=>overview.children.map(row=>Math.max(0,Number(row[mode])||0)),sum=values=>values.reduce((a,b)=>a+b,0);
+ const pie=(mode,title)=>{
+  const parents=overview.children,amounts=values(mode),total=sum(amounts)||1;let angle=0,inner='',outer='';
+  parents.forEach((parent,i)=>{
+   const width=360*amounts[i]/total,start=angle,end=angle+width;angle=end;
+   if(width<=0)return;
+   inner+=`<path class="fairshare-slice" tabindex="0" role="button" data-parent="${esc(parent.name)}" data-mode="${mode}" d="${fairshareArc(start,end,47,91)}" fill="${parentColor(parent.name)}" aria-label="${esc(parent.name+' · '+parent[mode].toFixed(2)+'% '+title)}"/>`;
+   const group=expanded.get(parent.name);
+   if(!group||!group.children.length){outer+=`<path class="fairshare-slice fairshare-unsplit" tabindex="0" role="button" data-parent="${esc(parent.name)}" data-mode="${mode}" d="${fairshareArc(start,end,96,145)}" fill="${parentColor(parent.name)}" aria-label="${esc(parent.name+' · '+parent[mode].toFixed(2)+'% '+title)}"/>`;return;}
+   const children=group.children,childTotal=sum(children.map(child=>Math.max(0,Number(child[mode])||0)))||1;let childAngle=start;
+   children.forEach((child,j)=>{const part=width*Math.max(0,Number(child[mode])||0)/childTotal,childEnd=childAngle+part;if(part>0)outer+=`<path class="fairshare-slice" tabindex="0" role="button" data-parent="${esc(parent.name)}" data-child="${esc(child.name)}" data-mode="${mode}" d="${fairshareArc(childAngle,childEnd,96,145)}" fill="${childColor(parent.name,j)}" aria-label="${esc(parent.name+' / '+child.name+' · '+child[mode].toFixed(2)+'% of '+parent.name+' '+title)}"/>`;childAngle=childEnd;});
+  });
+  return `<div class="fairshare-pie-card"><h3>${title}</h3><p>${mode==='allocated'?'Slurm NormShares':'Slurm EffectvUsage'}</p><svg viewBox="0 0 340 340" role="group" aria-label="${title} of NYUAD accounts and selected subaccounts">${inner}${outer}<circle cx="170" cy="170" r="43" class="fairshare-center"/><text x="170" y="166" text-anchor="middle" class="fairshare-center-title">NYUAD</text><text x="170" y="186" text-anchor="middle" class="fairshare-center-sub">100% of peers</text></svg></div>`;
+ };
+ $('fairshare-chart').innerHTML=pie('allocated','Allocated share')+pie('used','Effective usage');
+ $('fairshare-legend').innerHTML=overview.children.map(row=>`<span><i style="background:${parentColor(row.name)}"></i><b>${esc(row.name)}</b><small>${row.allocated.toFixed(1)}% allocated · ${row.used.toFixed(1)}% used</small></span>`).join('')+groups.map(group=>`<details class="fairshare-subaccounts"><summary>${esc(group.name)} · ${group.children.length} subaccounts</summary><div class="fairshare-subaccount-grid">${group.children.map((child,j)=>`<span><i style="background:${childColor(group.name,j)}"></i><b>${esc(child.name)}</b><small>${child.allocated.toFixed(1)}% · ${child.used.toFixed(1)}%</small></span>`).join('')}</div></details>`).join('');
+ let tip=$('fairshare-tooltip');if(!tip){tip=document.createElement('div');tip.id='fairshare-tooltip';tip.className='chart-tip';tip.hidden=true;document.body.append(tip);}
+ const detail=path=>{const parent=overview.children.find(row=>row.name===path.dataset.parent),group=expanded.get(parent.name),child=path.dataset.child&&group&&group.children.find(row=>row.name===path.dataset.child),row=child||parent,scope=child?'within '+parent.name:'among NYUAD accounts',gap=row.used-row.allocated;
+  return `<strong>${esc(child?parent.name+' / '+child.name:parent.name)}</strong><span class="tip-user">${esc(scope)}</span><br>Allocated share <b>${row.allocated.toFixed(2)}%</b><br>Effective usage <b>${row.used.toFixed(2)}%</b><br>${Math.abs(gap).toFixed(2)} percentage points ${gap>0?'above':gap<0?'below':'at'} allocated share<br><small>Raw shares: ${esc(row.rawShares)} · Level fairshare: ${esc(row.levelFS||'—')}</small>`;};
+ $('fairshare-chart').querySelectorAll('.fairshare-slice').forEach(path=>{
+  const show=()=>{tip.innerHTML=detail(path);tip.hidden=false;const rect=path.getBoundingClientRect();tip.style.left=Math.max(8,Math.min(rect.right+10,window.innerWidth-tip.offsetWidth-12))+'px';tip.style.top=Math.max(8,Math.min(rect.top,window.innerHeight-tip.offsetHeight-12))+'px';};
+  path.onmouseenter=show;path.onfocus=show;path.onmouseleave=()=>{tip.hidden=true;};path.onblur=()=>{tip.hidden=true;};
+  path.onclick=()=>{selectedFairshare=[path.dataset.parent,path.dataset.child||''];$('fairshare-detail').innerHTML=detail(path);$('fairshare-chart').querySelectorAll('.fairshare-slice').forEach(slice=>slice.classList.toggle('is-selected',slice.dataset.parent===selectedFairshare[0]&&(slice.dataset.child||'')===selectedFairshare[1]));tip.hidden=true;};
+  path.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();path.click();}};
+ });
+ $('fairshare-detail').textContent='Hover or select a slice. Inner ring: NYUAD accounts; outer ring: direct subaccounts of institute, engineering and science.';
 }
 renderFairshare();
 function selectAccountUsage(account,user){
