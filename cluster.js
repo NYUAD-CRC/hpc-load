@@ -347,6 +347,25 @@ function accountUserColor(user){
  }
  return accountUserColor.colors.get(user)||'#94a3b8';
 }
+let selectedFairshare=null;
+function renderFairshare(){
+ const data=D.fairshare||{},groups=data.groups||[];
+ $('fairshare-time').textContent=data.collectedAt?'Slurm snapshot '+new Date(data.collectedAt).toLocaleString():'';
+ if(!groups.length){$('fairshare-chart').innerHTML=`<p class="fairshare-empty">${esc(data.error||'Fairshare data unavailable.')}</p>`;$('fairshare-detail').textContent='';return;}
+ const bars=row=>`<div class="fairshare-bars" aria-hidden="true"><div class="fairshare-track allocated"><i style="width:${Math.min(100,row.allocated)}%"></i></div><div class="fairshare-track used"><i style="width:${Math.min(100,row.used)}%"></i></div></div>`;
+ const label=row=>`${row.allocated.toFixed(1)}% share · ${row.used.toFixed(1)}% usage`;
+ $('fairshare-chart').innerHTML=groups.map((group,i)=>`<div class="fairshare-card"><button type="button" class="fairshare-parent" data-parent="${i}" aria-label="${esc(group.name+' · '+label(group)+' · compared with sibling accounts')}"><strong>${esc(group.name)}</strong><div class="fairshare-name"><span>Peer accounts</span><span>${esc(label(group))}</span></div>${bars(group)}</button><div class="fairshare-child-list" aria-label="${esc(group.name)} subaccounts">${group.children.map((child,j)=>`<button type="button" class="fairshare-child" data-parent="${i}" data-child="${j}" aria-label="${esc(group.name+' / '+child.name+' · '+label(child)+' · compared with sibling subaccounts')}"><div class="fairshare-name"><span>${esc(child.name)}</span><span>${esc(label(child))}</span></div>${bars(child)}</button>`).join('')||'<p class="fairshare-empty">No direct subaccounts reported.</p>'}</div></div>`).join('');
+ function select(button){
+  const group=groups[Number(button.dataset.parent)],child=button.dataset.child===undefined?null:group.children[Number(button.dataset.child)],row=child||group,scope=child?'within '+group.name:'among '+group.name+' peers',gap=row.used-row.allocated;
+  selectedFairshare=[Number(button.dataset.parent),button.dataset.child===undefined?null:Number(button.dataset.child)];
+  $('fairshare-chart').querySelectorAll('button').forEach(node=>node.classList.toggle('fairshare-selected',node===button));
+  $('fairshare-detail').innerHTML=`<b>${esc(child?group.name+' / '+child.name:group.name)}</b> · Allocated share <b>${row.allocated.toFixed(2)}%</b> · Effective usage <b>${row.used.toFixed(2)}%</b> · ${Math.abs(gap).toFixed(2)} percentage points ${gap>0?'above':gap<0?'below':'at'} share ${esc(scope)}. Raw shares: ${esc(row.rawShares)} · Level fairshare: ${esc(row.levelFS||'—')}.`;
+ }
+ $('fairshare-chart').querySelectorAll('button').forEach(button=>button.onclick=()=>select(button));
+ const chosen=selectedFairshare&&$('fairshare-chart').querySelector(`[data-parent="${selectedFairshare[0]}"]${selectedFairshare[1]===null?':not([data-child])':`[data-child="${selectedFairshare[1]}"]`}`);
+ select(chosen||$('fairshare-chart').querySelector('.fairshare-parent'));
+}
+renderFairshare();
 function selectAccountUsage(account,user){
  accountChartSelection={account,user};
  // Clear table-local filters so the clicked account/user is visible in both tables.
