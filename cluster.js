@@ -958,6 +958,58 @@ function renderBackfillCounter(){
 $('backfill-counter-range').onchange=renderBackfillCounter;
 renderBackfillCounter();
 
+function renderDiagnostics(){
+ const pending=(D.pendingJobs||[]).filter(matchesMaster),running=(D.jobs||[]).filter(matchesMaster);
+ const cards=[];
+ const add=(level,title,value,description,items=[])=>cards.push({level,title,value,description,items});
+ const fmt=n=>n.toLocaleString();
+ const plain=pending.filter(j=>!String(j.id).includes('_'));
+ const groups=new Map();
+ for(const j of plain){const key=[j.user,j.account,j.qos,j.name,j.reqCPUs,j.reqGPUs,j.reqMem].join('|');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(j);}
+ const candidates=[];
+ for(const jobs of groups.values()){
+  const timed=jobs.map(j=>({job:j,time:Date.parse(j.submittedAt||'')})).filter(x=>Number.isFinite(x.time)).sort((a,b)=>a.time-b.time);
+  let start=0,best={count:0,first:0,last:0,ids:[]},bestStart=0,bestEnd=-1;
+  for(let end=0;end<timed.length;end++){while(timed[end].time-timed[start].time>15*60000)start++;const count=end-start+1;if(count>best.count){best.count=count;bestStart=start;bestEnd=end;}}
+  if(bestEnd>=0){best.first=timed[bestStart].time;best.last=timed[bestEnd].time;best.ids=timed.slice(bestStart,bestEnd+1).map(x=>x.job.id);}
+  if(best.count>=25)candidates.push({jobs,best});
+ }
+ candidates.sort((a,b)=>b.best.count-a.best.count);
+ add(candidates.length?'review':'ok','Possible array candidates',fmt(candidates.reduce((n,g)=>n+g.best.count,0))+' jobs',`${candidates.length} groups of ≥25 separate pending jobs with matching requests in 15 minutes. Review scripts and dependencies before recommending an array.`,candidates.slice(0,8).map(g=>`${g.jobs[0].user} · ${g.jobs[0].name} · ${fmt(g.best.count)} jobs · ${g.best.ids.slice(0,4).join(', ')}${g.best.count>4?'…':''}`));
+ const buckets=new Map();
+ for(const j of plain){const time=Date.parse(j.submittedAt||'');if(!Number.isFinite(time))continue;const bucket=Math.floor(time/(15*60000)),key=j.user+'|'+bucket;if(!buckets.has(key))buckets.set(key,{user:j.user,count:0,time:bucket*15*60000});buckets.get(key).count++;}
+ const bursts=[...buckets.values()].filter(x=>x.count>=25).sort((a,b)=>b.count-a.count);
+ add(bursts.length?'review':'ok','Submission bursts',bursts.length?fmt(bursts[0].count)+' jobs / 15 min':'None detected','Counts separate jobs still pending at this snapshot; completed or started submissions are absent.',bursts.slice(0,8).map(x=>`${x.user} · ${fmt(x.count)} jobs · ${new Date(x.time).toLocaleString()}`));
+ const reasonCounts=new Map(),arrayCounts=new Map(),userCounts=new Map(),accountCounts=new Map();
+ for(const j of pending){const reason=pendingReason(j);reasonCounts.set(reason,(reasonCounts.get(reason)||0)+1);userCounts.set(j.user,(userCounts.get(j.user)||0)+1);accountCounts.set(j.account,(accountCounts.get(j.account)||0)+1);const match=String(j.id).match(/^(\d+)_/);if(match)arrayCounts.set(match[1],(arrayCounts.get(match[1])||0)+1);}
+ const ranked=map=>[...map].sort((a,b)=>b[1]-a[1]);
+ const topArray=ranked(arrayCounts)[0],topUser=ranked(userCounts)[0];
+ add(pending.length?'review':'ok','Queue bottlenecks',fmt(pending.length)+' pending',`Largest reason: ${ranked(reasonCounts)[0]?.[0]||'—'}. Largest user: ${topUser?topUser[0]+' ('+fmt(topUser[1])+')':'—'}.`,[
+  ...ranked(reasonCounts).slice(0,4).map(([name,n])=>`Reason ${name}: ${fmt(n)}`),
+  ...ranked(accountCounts).slice(0,2).map(([name,n])=>`Account ${name||'Unknown'}: ${fmt(n)}`),
+  ...(topArray?[`Largest array ${topArray[0]}: ${fmt(topArray[1])} pending tasks`]:[])]);
+ const limits=new Map();for(const j of pending){const reason=pendingReason(j);if(/Limit|Dependency|Reservation|Hold|Invalid|Licenses/i.test(reason))limits.set(reason,(limits.get(reason)||0)+1);}
+ const limitRows=[...limits].sort((a,b)=>b[1]-a[1]);
+ add(limitRows.length?'review':'ok','Queue constraints',fmt(limitRows.reduce((n,row)=>n+row[1],0))+' jobs','Pending jobs whose current Slurm reason indicates a policy, dependency, hold or reservation constraint.',limitRows.slice(0,8).map(([reason,count])=>`${reason}: ${fmt(count)} jobs`));
+ const aged=pending.filter(j=>Number.isFinite(j.waitSeconds)&&j.waitSeconds>=24*3600).sort((a,b)=>b.waitSeconds-a.waitSeconds);
+ add(aged.length?'review':'ok','Long pending waits',fmt(aged.length)+' jobs','Eligible or submitted at least 24 hours ago; review the current reason and requested resources.',aged.slice(0,8).map(j=>`${j.id} · ${j.user} · ${formatWait(j.waitSeconds)} · ${pendingReason(j)}`));
+ const blocked=(D.nodes||[]).filter(n=>n.blocked);
+ add(blocked.length?'review':'ok','Restricted nodes',fmt(blocked.length)+' nodes','Nodes marked down, drained, reserved, failed or otherwise restricted in the Slurm snapshot.',blocked.slice(0,15).map(n=>`${n.name} · ${n.state}`));
+ const gpu=D.gpuMetrics||{},allocation=gpu.allocations||{},samples=new Map((gpu.snapshot||[]).map(r=>[r[0]+'|'+Number(r[1]),r]));
+ const missing=[],quiet=[];for(const [node,info] of Object.entries(allocation)){for(const index of Array.isArray(info[1])?info[1]:[]){const row=samples.get(node+'|'+Number(index));if(!row||row[4]===null||row[4]===undefined)missing.push(`${node} GPU ${index}`);else if(row[4]<20)quiet.push(`${node} GPU ${index} · ${row[4]}%`);}}
+ add(missing.length?'data':'ok','GPU telemetry gaps',fmt(missing.length)+' allocated GPUs','Allocated devices without a usable utilization sample. These are data gaps, not zero activity.',missing.slice(0,15));
+ add(quiet.length?'data':'ok','Quiet allocated GPUs',fmt(quiet.length)+' GPUs','Allocated GPUs below 20% utilization in one sample. Sustained inactivity requires a history window.',quiet.slice(0,15));
+ const outcomes=D.diagnostics||{},failures=(outcomes.states||[]).reduce((n,row)=>n+row[1],0);
+ if(outcomes.error&&!outcomes.states)add('data','Recent job failures','Unavailable',outcomes.error);
+ else add(failures?'review':'ok','Recent job failures',fmt(failures)+' / 24h',`${fmt(outcomes.total||0)} jobs with an end time were examined. Counts include failed, timed out, out-of-memory, node-failed, boot-failed and preempted jobs.${outcomes.error?' '+outcomes.error:''}`,[...(outcomes.states||[]).map(([name,n])=>`${name}: ${fmt(n)}`),...(outcomes.users||[]).slice(0,3).map(([name,n])=>`${name}: ${fmt(n)} affected jobs`),...(outcomes.examples||[]).slice(0,5).map(row=>`Job ${row[0]} · ${row[1]} · ${row[3]}`)]);
+ add('data','Controller pressure','Not measured','RPC rates and scheduler cycle times are not collected in this report. Submission patterns above cannot establish controller impact.');
+ $('diagnostics-count').textContent=`${cards.filter(c=>c.level==='review').length} review signals · ${cards.filter(c=>c.level==='data').length} monitoring notes`;
+ $('diagnostics-grid').innerHTML=cards.map(c=>`<article class="diagnostic-card" data-level="${c.level}"><h3>${esc(c.title)}</h3><strong>${esc(c.value)}</strong><p>${esc(c.description)}</p>${c.items.length?`<details><summary>See ${c.items.length} examples</summary><ul>${c.items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:''}</article>`).join('');
+}
+$('master-user').addEventListener('input',renderDiagnostics);
+$('master-clear').addEventListener('click',renderDiagnostics);
+renderDiagnostics();
+
 function setupDashboardTOC(){
  const toc=$('dashboard-toc'),toggle=$('toc-toggle'),links=[...toc.querySelectorAll('.toc-link')].filter(link=>document.getElementById(link.hash.slice(1)));
  const close=()=>{toc.classList.remove('is-open');toggle.setAttribute('aria-expanded','false');};
