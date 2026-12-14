@@ -696,7 +696,7 @@ function downloadWaitHeatmap(){
  if(!days.length||!labels.length)return;
  const light=document.documentElement.dataset.theme==='light',bg=light?'#f7faff':'#101e31',fg=light?'#17304b':'#edf5ff',muted=light?'#52657e':'#a7bad2',empty=light?'#edf2f8':'#20324b';
  const W=1120,left=176,right=32,rowH=31,top=140,colW=(W-left-right)/(labels.length+1),H=top+days.length*rowH+108,allocationByDay=new Map((D.dailyCpuAllocation||[]).map(row=>[row[0],row]));
- let svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W*2}" height="${H*2}" viewBox="0 0 ${W} ${H}"><defs><linearGradient id="wait-key"><stop offset="0" stop-color="hsl(213,70%,97%)"/><stop offset=".5" stop-color="hsl(213,70%,61%)"/><stop offset="1" stop-color="hsl(213,70%,25%)"/></linearGradient></defs><rect width="${W}" height="${H}" rx="15" fill="${bg}"/><text x="28" y="41" fill="${fg}" font-family="Arial,sans-serif" font-size="23" font-weight="700">Daily median queue wait</text><text x="28" y="65" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Compute · ${esc(days[0].date)} – ${esc(days[days.length-1].date)} · ${query?'User / account: '+esc(query):'All users and accounts'}</text><text x="${left}" y="100" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Effective CPUs (CPU or memory request)</text>`;
+ let svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W*2}" height="${H*2}" viewBox="0 0 ${W} ${H}"><defs><linearGradient id="wait-key"><stop offset="0" stop-color="hsl(213,70%,97%)"/><stop offset=".5" stop-color="hsl(213,70%,61%)"/><stop offset="1" stop-color="hsl(213,70%,25%)"/></linearGradient></defs><rect width="${W}" height="${H}" rx="15" fill="${bg}"/><text x="28" y="41" fill="${fg}" font-family="Arial,sans-serif" font-size="23" font-weight="700">Daily median queue wait</text><text x="28" y="65" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Eligible → Start · Compute · ${esc(days[0].date)} – ${esc(days[days.length-1].date)} · ${query?'User / account: '+esc(query):'All users and accounts'}</text><text x="${left}" y="100" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Effective CPUs (CPU or memory request)</text>`;
  svg+=`<rect x="${left-4}" y="108" width="${W-left-right+8}" height="26" rx="5" fill="${light?'#e8f0fa':'#1a2c45'}"/>`;
  svg+=`<text x="${left+colW/2}" y="126" fill="${fg}" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700">Avg CPU allocated</text>`;
  labels.forEach((label,i)=>{svg+=`<text x="${left+(i+1)*colW+colW/2}" y="126" fill="${fg}" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" font-weight="700">${esc(label)}</text>`;});
@@ -738,6 +738,16 @@ function filteredWaitDays(data,days,query){
  }
  return [...map.values()].map(d=>({date:d.date,cpu:d.cpu.map(histogramMedian)}));
 }
+function waitDiagnostic(data,date,bucket){
+ if($('wait-search').value.trim())return null;
+ return (data.diagnostics||[]).find(row=>row[0]===date&&row[1]===bucket)||null;
+}
+function waitDiagnosticHTML(row){
+ if(!row)return '';
+ const [, ,above,reasons,arrays,eligibleMedian,preEligibleMedian]=row,top=arrays[0],limitReasons=['JobArrayTaskLimit','QOSMaxJobsPerUserLimit'];
+ const limits=reasons.reduce((sum,[reason,count])=>sum+(limitReasons.includes(reason)?count:0),0);
+ return `<div class="wait-cause"><h4>Why did longer waits occur?</h4><p class="wait-insight-sub">${above.toLocaleString()} jobs waited longer than this day's Eligible → Start median. Saved reasons describe the last non-priority/resource blocker, not its duration.</p>${preEligibleMedian!==null&&preEligibleMedian!==undefined?`<div class="wait-insight-row"><span>Median Submit → Eligible</span><b>${formatWait(preEligibleMedian)}</b></div>`:''}<div class="wait-insight-row"><span>Median Eligible → Start</span><b>${formatWait(eligibleMedian)}</b></div><div class="wait-insight-row"><span>Array / per-user concurrency limits</span><b>${limits.toLocaleString()} <span class="wait-insight-sub">(${above?(100*limits/above).toFixed(1):0}%)</span></b></div>${top?`<div class="wait-insight-row"><span>Largest array <b>${esc(top[0])}</b></span><b>${top[1].toLocaleString()} <span class="wait-insight-sub">(${(100*top[1]/above).toFixed(1)}%)</span></b></div>`:''}<h4>Last recorded reasons</h4>${reasons.slice(0,4).map(([reason,count])=>`<div class="wait-insight-row"><span title="${esc(reason)}">${esc(reason)}</span><b>${count.toLocaleString()}</b></div>`).join('')}</div>`;
+}
 
 function waitDistributionStats(cell){
  const values=cell.histogram||[],bins=Array(6).fill(0),edges=[60,600,3600,21600,86400];
@@ -766,6 +776,8 @@ function bindWaitDistributions(days,data){
     const max=Math.max(1,...stats.bins);
     tip.innerHTML=`<strong>${esc(cell.dataset.day+' · '+label)}</strong><div class="wait-dist-note">${info.count.toLocaleString()} jobs · current user/account filter</div><div class="wait-dist-summary"><span>Median <b>${formatWait(info.median)}</b></span><span>90th percentile <b>${formatWait(stats.p90)}</b></span></div><div class="wait-dist-bars">${stats.bins.map((n,i)=>`<div><span>${n.toLocaleString()}</span><i style="height:${Math.max(n?2:0,n/max*72)}px"></i><small>${labels[i]}</small></div>`).join('')}</div><div class="wait-dist-note">Wait duration → · bar height = job count<br>Range: ${formatWait(stats.min)} – ${formatWait(stats.max)}</div>`;
    }
+   const diagnostic=waitDiagnostic(data,cell.dataset.day,Number(cell.dataset.bucket));
+   if(diagnostic){const top=diagnostic[4][0],reasons=diagnostic[3].slice(0,2).map(([name,count])=>`${esc(name)}: ${count}`).join(' · ');tip.innerHTML+=`<div class="wait-dist-note wait-cause-preview"><b>${diagnostic[2].toLocaleString()} above-median jobs</b><br>${reasons}${top?`<br>Largest array ${esc(top[0])}: ${top[1].toLocaleString()} jobs`:''}<br>Select the cell for details.</div>`;}
    tip.hidden=false;
    const box=cell.getBoundingClientRect(),gap=12,pad=8,w=tip.offsetWidth,h=tip.offsetHeight;
    const below=window.innerHeight-box.bottom-gap,above=box.top-gap;
@@ -810,7 +822,7 @@ function renderWaitInsights(days,data){
  for(const day of days)day.cpu.forEach((cell,i)=>{totals[i]+=cell.count||0;for(const [wait,count] of cell.histogram||[]){all.set(wait,(all.get(wait)||0)+count);const bucket=byBucket[i];bucket.set(wait,(bucket.get(wait)||0)+count);}});
  const overall=histogramMedian(all),overallStats=waitDistributionStats(overall),period=days[0].date+' – '+days[days.length-1].date;
  let html=`<h3>Queue wait insights</h3><p class="wait-insight-sub">${esc(period)}${query?' · '+esc(query):' · all users/accounts'}</p><div class="wait-insight-grid"><div class="wait-insight-stat"><span>Jobs in CPU bins</span><strong>${overall.count.toLocaleString()}</strong></div><div class="wait-insight-stat"><span>Median wait</span><strong>${overall.count?formatWait(overall.median):'—'}</strong></div><div class="wait-insight-stat"><span>90th percentile</span><strong>${overall.count?formatWait(overallStats.p90):'—'}</strong></div><div class="wait-insight-stat"><span>Waited ≥1 hour</span><strong>${overall.count?(100*(overallStats.bins[3]+overallStats.bins[4]+overallStats.bins[5])/overall.count).toFixed(1)+'%':'—'}</strong></div></div>`;
- if(!selectedWaitCell){$('wait-insights').innerHTML=html+'<div class="wait-insight-rule"></div><p class="wait-insight-sub">Select a heatmap block to inspect its wait distribution and leading users and accounts.</p>';return;}
+ if(!selectedWaitCell){const latest=days[days.length-1],small=waitDiagnostic(data,latest.date,0);$('wait-insights').innerHTML=html+(small?`<div class="wait-insight-rule"></div><h4>Latest day · 1–8 CPUs</h4><p class="wait-insight-sub">Median ${formatWait(latest.cpu[0].median)} · ${latest.cpu[0].count.toLocaleString()} jobs</p>`+waitDiagnosticHTML(small):'')+'<div class="wait-insight-rule"></div><p class="wait-insight-sub">Select a heatmap block to inspect its wait distribution and recorded blockers.</p>';return;}
  const {date,bucket}=selectedWaitCell,day=days.find(d=>d.date===date),cell=day&&day.cpu[bucket];
  if(!cell){selectedWaitCell=null;$('wait-insights').innerHTML=html;return;}
  $('wait-heatmaps').querySelectorAll('.wait-cell').forEach(node=>node.classList.toggle('is-selected',node.dataset.day===date&&Number(node.dataset.bucket)===bucket));
@@ -818,6 +830,7 @@ function renderWaitInsights(days,data){
  if(!cell.count){$('wait-insights').innerHTML=html+'<p>No jobs matched this day and CPU range.</p>';return;}
  const stats=waitDistributionStats(cell),typical=histogramMedian(byBucket[bucket]);
  html+=`<div class="wait-insight-grid"><div class="wait-insight-stat"><span>Median wait</span><strong>${formatWait(cell.median)}</strong></div><div class="wait-insight-stat"><span>90th percentile</span><strong>${formatWait(stats.p90)}</strong></div></div><p class="wait-insight-sub" style="margin-top:8px">Same CPU range across shown days: median ${formatWait(typical.median)}. Range here: ${formatWait(stats.min)} – ${formatWait(stats.max)}.</p>`;
+ html+=waitDiagnosticHTML(waitDiagnostic(data,date,bucket));
  if(cell.histogram){const names=['<1m','1–<10m','10–<60m','1–<6h','6–<24h','24h+'],max=Math.max(1,...stats.bins);html+=`<h4>Wait distribution</h4><div class="wait-insight-bars" aria-label="Jobs by wait duration">${stats.bins.map((n,i)=>`<div title="${n} jobs waited ${names[i]}"><span>${n.toLocaleString()}</span><i style="height:${Math.max(n?2:0,n/max*75)}px"></i><small>${names[i]}</small></div>`).join('')}</div>`;}
  const users=new Map(),accounts=new Map();
  for(const [d,user,account,records] of data.groups||[]){if(d!==date||query&&![user,account].some(v=>v.toLowerCase().includes(query)))continue;for(const [cpu,wait,count] of records)if(cpu===bucket){users.set(user,(users.get(user)||0)+count);accounts.set(account,(accounts.get(account)||0)+count);}}
