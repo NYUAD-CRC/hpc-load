@@ -642,12 +642,17 @@ function renderOODStats(){
 }
 
 let selectedWaitCell=null,selectedUtilDay=null;
-function utilizationColor(pct){
- const blend=(start,end,t)=>`rgb(${start.map((value,i)=>Math.round(value+(end[i]-value)*t)).join(',')})`;
- if(pct<80)return blend([255,227,177],[247,179,100],Math.max(0,pct)/80);
- if(pct<85)return blend([201,105,32],[156,72,22],(pct-80)/5);
- if(pct<=90)return blend([246,153,149],[226,103,108],(pct-85)/5);
- return blend([163,42,62],[95,15,38],Math.min(1,(pct-90)/10));
+function utilizationRGB(pct){
+ const hue=120*(1-Math.max(0,Math.min(100,pct))/100),lightness=.46,saturation=.72;
+ const amplitude=saturation*Math.min(lightness,1-lightness);
+ const channel=n=>{const phase=(n+hue/30)%12;return Math.round(255*(lightness-amplitude*Math.max(-1,Math.min(phase-3,9-phase,1))))};
+ return [channel(0),channel(8),channel(4)];
+}
+function utilizationColor(pct){return `rgb(${utilizationRGB(pct).join(',')})`;}
+const UTILIZATION_GRADIENT=Array.from({length:21},(_,i)=>i*5);
+function utilizationInk(pct){
+ const luminance=utilizationRGB(pct).map(channel=>{const v=channel/255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;});
+ return luminance[0]*0.2126+luminance[1]*0.7152+luminance[2]*0.0722>0.225?'#442413':'#fff';
 }
 function ensureWaitUtilPanel(){
  if($('wait-util-insights'))return;
@@ -676,7 +681,7 @@ function renderWaitHeatmaps(){
  const allocationByDay=new Map((D.dailyCpuAllocation||[]).map(row=>[row[0],row]));
  const allocationCell=date=>{const row=allocationByDay.get(date),pct=row&&row[1],detail=!row?'No allocation history recorded':pct===null?`Insufficient coverage: ${row[2]} of ${row[3]} hours`:`Combined average: ${pct.toFixed(1)}%\nRome average: ${row[4].toFixed(1)}%\nBergamo average: ${row[5].toFixed(1)}%\nLowest / highest snapshot: ${row[6].toFixed(1)}% / ${row[7].toFixed(1)}%\nCoverage: ${row[2]} of ${row[3]} hours (${Math.round(100*row[2]/row[3])}%)\nRecorded samples: ${row[8]}\nCluster-wide CPU allocation; independent of user/account filter`;
   if(pct===null||pct===undefined)return `<td class="wait-util-cell wait-missing" tabindex="0" data-day="${date}" aria-label="${esc(date+' · '+detail)}">—</td>`;
-  return `<td class="wait-util-cell" tabindex="0" data-day="${date}" aria-label="${esc(date+' · '+detail.replaceAll('\n',' · '))}"><span class="wait-util-bar" style="background:${utilizationColor(pct)};color:${pct<80?'#442413':'#fff'}">${pct.toFixed(1)}%</span></td>`;};
+  return `<td class="wait-util-cell" tabindex="0" data-day="${date}" aria-label="${esc(date+' · '+detail.replaceAll('\n',' · '))}"><span class="wait-util-bar" style="background:${utilizationColor(pct)};color:${utilizationInk(pct)}">${pct.toFixed(1)}%</span></td>`;};
  const panels=['cpu'];
  $('wait-heatmaps').innerHTML=panels.map(key=>{
   const labels=data.cpuLabels,title='Effective CPUs (CPU or memory request)';
@@ -697,6 +702,7 @@ function downloadWaitHeatmap(){
  const light=document.documentElement.dataset.theme==='light',bg=light?'#f7faff':'#101e31',fg=light?'#17304b':'#edf5ff',muted=light?'#52657e':'#a7bad2',empty=light?'#edf2f8':'#20324b';
  const W=1120,left=176,right=32,rowH=31,top=140,colW=(W-left-right)/(labels.length+1),H=top+days.length*rowH+108,allocationByDay=new Map((D.dailyCpuAllocation||[]).map(row=>[row[0],row]));
  let svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W*2}" height="${H*2}" viewBox="0 0 ${W} ${H}"><defs><linearGradient id="wait-key"><stop offset="0" stop-color="hsl(213,70%,97%)"/><stop offset=".5" stop-color="hsl(213,70%,61%)"/><stop offset="1" stop-color="hsl(213,70%,25%)"/></linearGradient></defs><rect width="${W}" height="${H}" rx="15" fill="${bg}"/><text x="28" y="41" fill="${fg}" font-family="Arial,sans-serif" font-size="23" font-weight="700">Daily median queue wait</text><text x="28" y="65" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Eligible → Start · Compute · ${esc(days[0].date)} – ${esc(days[days.length-1].date)} · ${query?'User / account: '+esc(query):'All users and accounts'}</text><text x="${left}" y="100" fill="${muted}" font-family="Arial,sans-serif" font-size="12">Effective CPUs (CPU or memory request)</text>`;
+ svg+=`<defs><linearGradient id="util-key">${UTILIZATION_GRADIENT.map(pct=>`<stop offset="${pct}%" stop-color="${utilizationColor(pct)}"/>`).join('')}</linearGradient></defs>`;
  svg+=`<rect x="${left-4}" y="108" width="${W-left-right+8}" height="26" rx="5" fill="${light?'#e8f0fa':'#1a2c45'}"/>`;
  svg+=`<text x="${left+colW/2}" y="126" fill="${fg}" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700">Avg CPU allocated</text>`;
  labels.forEach((label,i)=>{svg+=`<text x="${left+(i+1)*colW+colW/2}" y="126" fill="${fg}" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" font-weight="700">${esc(label)}</text>`;});
@@ -705,7 +711,7 @@ function downloadWaitHeatmap(){
   if(date.getDay()===1)svg+=`<line x1="28" x2="${W-right}" y1="${y-3}" y2="${y-3}" stroke="${light?'#a8bbd0':'#5f7896'}" stroke-width="1.4"/>`;
   svg+=`<text x="28" y="${y+20}" fill="${muted}" font-family="Arial,sans-serif" font-size="12">${esc(dayLabel)}</text>`;
   const allocation=allocationByDay.get(day.date),pct=allocation&&allocation[1],utilW=Math.min(70,colW-10),utilX=left+(colW-utilW)/2,utilFill=pct===null||pct===undefined?empty:utilizationColor(pct);
-  svg+=`<rect x="${utilX}" y="${y+2}" width="${utilW}" height="${rowH-4}" rx="4" fill="${utilFill}"/><text x="${left+colW/2}" y="${y+20}" fill="${pct===null||pct===undefined?muted:pct<80?'#442413':'#fff'}" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700">${pct===null||pct===undefined?'—':pct.toFixed(1)+'%'}</text>`;
+  svg+=`<rect x="${utilX}" y="${y+2}" width="${utilW}" height="${rowH-4}" rx="4" fill="${utilFill}"/><text x="${left+colW/2}" y="${y+20}" fill="${pct===null||pct===undefined?muted:utilizationInk(pct)}" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700">${pct===null||pct===undefined?'—':pct.toFixed(1)+'%'}</text>`;
   labels.forEach((label,j)=>{const c=(day.cpu||[])[j],x=left+(j+1)*colW+2,median=c&&c.median,count=c&&c.count||0;
    const t=median===null||median===undefined?null:Math.min(1,Math.log1p(median/60)/Math.log1p(1440)),fill=t===null?empty:`hsl(213,70%,${97-72*t}%)`,ink=t!==null&&t>.56?'#fff':'#142237';
    const value=t===null?'—':median<60?'<1m':median<3600?Math.round(median/60)+'m':median<86400?(median/3600).toFixed(1)+'h':(median/86400).toFixed(1)+'d';
@@ -714,7 +720,7 @@ function downloadWaitHeatmap(){
   });
  }
  const legendY=top+days.length*rowH+24;
- svg+=`<rect x="${left}" y="${legendY}" width="310" height="12" rx="6" fill="url(#wait-key)"/><text x="${left}" y="${legendY+30}" fill="${muted}" font-family="Arial,sans-serif" font-size="11">≤1 min</text><text x="${left+310}" y="${legendY+30}" text-anchor="end" fill="${muted}" font-family="Arial,sans-serif" font-size="11">24h+</text><text x="28" y="${H-18}" fill="${muted}" font-family="Arial,sans-serif" font-size="10">CPU allocation: &lt;80% light orange · 80–85% dark orange · 85–90% light red · &gt;90% dark red</text></svg>`;
+ svg+=`<rect x="${left}" y="${legendY}" width="310" height="12" rx="6" fill="url(#wait-key)"/><text x="${left}" y="${legendY+30}" fill="${muted}" font-family="Arial,sans-serif" font-size="11">≤1 min</text><text x="${left+310}" y="${legendY+30}" text-anchor="end" fill="${muted}" font-family="Arial,sans-serif" font-size="11">24h+</text><rect x="${left+360}" y="${legendY}" width="310" height="12" rx="6" fill="url(#util-key)"/>${[0,25,50,75,100].map(pct=>`<text x="${left+360+310*pct/100}" y="${legendY+30}" text-anchor="${pct===0?'start':pct===100?'end':'middle'}" fill="${muted}" font-family="Arial,sans-serif" font-size="11">${pct}%</text>`).join('')}<text x="28" y="${H-18}" fill="${muted}" font-family="Arial,sans-serif" font-size="10">CPU allocation: continuous green → yellow → orange → red across the full 0–100% range.</text></svg>`;
  const imageURL=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'})),image=new Image();
  image.onload=()=>{URL.revokeObjectURL(imageURL);const canvas=document.createElement('canvas');canvas.width=W*2;canvas.height=H*2;canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);canvas.toBlob(blob=>{if(!blob){$('wait-status').textContent='Could not create the PNG download.';return;}const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='median-queue-wait-'+days.length+'d'+(query?'-'+query.replace(/[^a-z0-9_-]+/gi,'-').slice(0,32):'')+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},'image/png');};
  image.onerror=()=>{URL.revokeObjectURL(imageURL);$('wait-status').textContent='Could not render the PNG download in this browser.';};image.src=imageURL;
@@ -850,7 +856,7 @@ function renderWaitUtilInsights(days){
  const highest=valid.reduce((a,b)=>b[1]>a[1]?b:a),latest=valid[valid.length-1];
  html+=`<div class="wait-insight-grid"><div class="wait-insight-stat"><span>Average allocated</span><strong>${average(1)}</strong></div><div class="wait-insight-stat"><span>Latest day</span><strong>${latest[1].toFixed(1)}%</strong></div><div class="wait-insight-stat"><span>Rome average</span><strong>${average(4)}</strong></div><div class="wait-insight-stat"><span>Bergamo average</span><strong>${average(5)}</strong></div></div>`;
  html+=`<div class="wait-insight-rule"></div><div class="wait-insight-row"><span>Days above 90%</span><b>${valid.filter(row=>row[1]>90).length} / ${valid.length}</b></div><div class="wait-insight-row"><span>Highest daily average</span><b>${highest[1].toFixed(1)}%</b></div><p class="wait-insight-sub">${esc(highest[0])} · ${valid.length} days with sufficient data · ${available?Math.round(100*covered/available):0}% of recorded-period hours covered</p>`;
- html+=`<div class="wait-util-legend"><span>Color scale</span><i style="background:${utilizationColor(79)}"></i>&lt;80%<i style="background:${utilizationColor(82)}"></i>80–85%<i style="background:${utilizationColor(87)}"></i>85–90%<i style="background:${utilizationColor(95)}"></i>&gt;90%</div>`;
+ html+=`<div class="wait-util-legend"><span>Continuous CPU allocation scale</span><div class="wait-util-gradient" style="background:linear-gradient(to right,${UTILIZATION_GRADIENT.map(pct=>`${utilizationColor(pct)} ${pct}%`).join(',')})"></div><div class="wait-util-ticks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div></div>`;
  const selected=selectedUtilDay&&byDay.get(selectedUtilDay),shown=selected&&days.some(day=>day.date===selectedUtilDay);
  if(shown){
   $('wait-heatmaps').querySelectorAll('.wait-util-cell').forEach(cell=>cell.classList.toggle('is-selected',cell.dataset.day===selectedUtilDay));
