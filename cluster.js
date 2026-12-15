@@ -1003,12 +1003,22 @@ function renderDiagnostics(){
  if(outcomes.error&&!outcomes.states)add('data','Recent job failures','Unavailable',outcomes.error);
  else add(failures?'review':'ok','Recent job failures',fmt(failures)+' / 24h',`${fmt(outcomes.total||0)} jobs with an end time were examined. Counts include failed, timed out, out-of-memory, node-failed and boot-failed jobs.${outcomes.error?' '+outcomes.error:''}`,[...(outcomes.states||[]).map(([name,n])=>`${name}: ${fmt(n)}`),...(outcomes.users||[]).slice(0,3).map(([name,n])=>`${name}: ${fmt(n)} affected jobs`),...(outcomes.examples||[]).slice(0,5).map(row=>`Job ${row[0]} · ${row[1]} · ${row[3]}`)]);
  add('data','Controller pressure','Not measured','RPC rates and scheduler cycle times are not collected in this report. Submission patterns above cannot establish controller impact.');
- $('diagnostics-count').textContent=`${cards.filter(c=>c.level==='review').length} review signals · ${cards.filter(c=>c.level==='data').length} monitoring notes`;
- $('diagnostics-grid').innerHTML=cards.map(c=>`<article class="diagnostic-card" data-level="${c.level}"><h3>${esc(c.title)}</h3><strong>${esc(c.value)}</strong><p>${esc(c.description)}</p>${c.items.length?`<details><summary>See ${c.items.length} examples</summary><ul>${c.items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:''}</article>`).join('');
+ const history=D.diagnosticHistory||[],metricKeys={'Possible array candidates':'arrayCandidates','Submission bursts':'submissionBurst','Queue bottlenecks':'pending','Queue constraints':'queueConstraints','Long pending waits':'longWaits','Restricted nodes':'restrictedNodes','GPU telemetry gaps':'gpuGaps','Quiet allocated GPUs':'quietGPUs','Recent job failures':'failures24h'};
+ const sparkline=key=>{if(!key||history.length<2)return '<span class="diagnostic-trend-note">Trend starts after the next report run</span>';
+  const points=history.filter(row=>Number.isFinite(row.metrics?.[key]));if(points.length<2)return '<span class="diagnostic-trend-note">Trend unavailable</span>';
+  const first=points[0].t,last=points[points.length-1].t,span=Math.max(1,last-first),high=Math.max(1,...points.map(row=>row.metrics[key]));
+  const coords=points.map(row=>`${((row.t-first)/span*200).toFixed(1)},${(41-row.metrics[key]/high*36).toFixed(1)}`).join(' ');
+  const delta=points[points.length-1].metrics[key]-points[0].metrics[key];
+  return `<div class="diagnostic-trend"><svg viewBox="0 0 200 46" preserveAspectRatio="none" role="img" aria-label="${esc(key)} cluster-wide trend over ${Math.round(span/3600)} hours"><polyline points="${coords}"/></svg><small>Cluster-wide · 72h · ${delta>0?'+':''}${delta.toLocaleString()} since first sample</small></div>`;
+ };
+ const last=history.length?history[history.length-1].t:null;
+ $('diagnostics-count').textContent=`${cards.filter(c=>c.level==='review').length} review signals · ${cards.filter(c=>c.level==='data').length} monitoring notes · ${history.length} samples / 72h${last?' · latest '+new Date(last*1000).toLocaleString():''}`;
+ $('diagnostics-grid').innerHTML=cards.map(c=>`<article class="diagnostic-card" data-level="${c.level}"><h3>${esc(c.title)}</h3><strong>${esc(c.value)}</strong><p>${esc(c.description)}</p>${sparkline(metricKeys[c.title])}${c.items.length?`<details><summary>See ${c.items.length} examples</summary><ul>${c.items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul></details>`:''}</article>`).join('');
 }
 $('master-user').addEventListener('input',renderDiagnostics);
 $('master-clear').addEventListener('click',renderDiagnostics);
 renderDiagnostics();
+if(!refreshSeconds&&/^https?:$/.test(location.protocol))setInterval(()=>{if(!document.hidden){const url=new URL(location.href);url.searchParams.set('snapshot',Date.now());location.replace(url.href);}},300000);
 
 function setupDashboardTOC(){
  const toc=$('dashboard-toc'),toggle=$('toc-toggle'),links=[...toc.querySelectorAll('.toc-link')].filter(link=>document.getElementById(link.hash.slice(1)));
