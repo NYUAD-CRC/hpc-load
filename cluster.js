@@ -24,29 +24,55 @@ function updateSortHeaders(){
   button.querySelector('.sort-arrow').textContent=selected?(state.direction===1?'↑':'↓'):'↕';
  });
 }
-let pinned=null,hovered=null,selectedNode=null;
+let pinned=null,hovered=null,selectedNode=null,hoveredNode=null;
 let nodeElements=[],segmentElements=[],groupElements=[];
 const allNodes=D.nodes;
 const originalSummary=D.summary;
 const masterQuery=()=>$('master-user').value.trim().toLowerCase();
 const matchesMaster=j=>!masterQuery()||[j.user,j.account].some(value=>String(value||'').toLowerCase().includes(masterQuery()));
 const activeJob=()=>$('highlight').checked?(hovered!==null?hovered:pinned):null;
+const telemetry=D.cpuMetrics||{},telemetryNow=telemetry.collectedEpoch||0;
+const monitored=new Map((telemetry.nodes||[]).map(row=>[row[0],{up:row[1],cpu:row[2]}]));
+const measured=new Map();
+for(const row of telemetry.series||[]){
+ const points=row[3]||[],last=points[points.length-1];
+ if(!last||last[0]<telemetryNow-1200)continue;
+ const window=points.filter(p=>p[0]>=telemetryNow-7200),cpuSamples=window.filter(p=>p[1]!==null);
+ const cpu=cpuSamples.length>=9&&cpuSamples[cpuSamples.length-1][0]-cpuSamples[0][0]>=5400?100*cpuSamples.reduce((n,p)=>n+p[1],0)/cpuSamples.reduce((n,p)=>n+p[2],0):null;
+ const memory=window.length>=9&&window[window.length-1][0]-window[0][0]>=5400&&last[5]!=null?100*last[5]/last[4]:null;
+ measured.set(row[0]+'|'+row[1]+'|'+row[2],{cpu,memory,used:last[1],assigned:last[2],rss:last[3],limit:last[4],stamp:last[0]});
+}
+const telemetryFor=(node,job)=>measured.get(node+'|'+job.id+'|'+job.user);
+const telemetryMode=()=>['cpu-use','mem-use'].includes($('mode').value);
+const measuredColor=(node,job)=>{const record=telemetryFor(node,job),value=record?.[$('mode').value==='cpu-use'?'cpu':'memory'];return value==null?(monitored.has(node)?'#718094':'#4a5668'):value<40?'#df695f':value<70?'#eba75b':value<90?'#92c8aa':'#48b785'};
+function telemetryDetail(node,job){
+ const record=job?telemetryFor(node,job):null,state=monitored.get(node),label=job?`Job ${job.id} on ${node}`:node;
+ if(!state)return `<div class="telemetry-detail"><b>${esc(label)}</b><p class="note">No CPU or memory telemetry for this node.</p></div>`;
+ if(!state.up)return `<div class="telemetry-detail"><b>${esc(label)}</b><p class="note">Monitoring target unavailable at the last sample.</p></div>`;
+ if(!job)return `<div class="telemetry-detail"><b>Measured use</b><p class="note">${state.cpu?'CPU and memory':'Memory only; CPU counter unavailable'}. Select a job block for its measurements.</p></div>`;
+ if(!record)return `<div class="telemetry-detail"><b>Measured use on ${esc(node)}</b><p class="note">No recent matching cgroup sample for this job.</p></div>`;
+ const value=v=>v===null?'Insufficient samples':v.toFixed(1)+'%';
+ return `<div class="telemetry-detail"><b>Measured use on ${esc(node)}</b><p>2h CPU average: ${value(record.cpu)}<br>Current CPU: ${record.used===null?'Unavailable':record.used.toFixed(1)+' / '+record.assigned+' cores'}<br>Memory peak / limit: ${value(record.memory)}<br>Current RSS: ${record.rss.toFixed(1)} / ${record.limit.toFixed(1)} GiB</p><button type="button" class="monitor-history" data-monitor-job="${esc(job.id)}">View job history</button></div>`;
+}
+function wireTelemetryHistory(){document.querySelectorAll('#panel .monitor-history').forEach(button=>button.onclick=()=>{const scope=$('cpu-memory-scope'),search=$('cpu-memory-search');scope.value='job';search.value=button.dataset.monitorJob;search.dispatchEvent(new Event('input'));$('cpu-memory-history').scrollIntoView({behavior:'smooth',block:'start'})});}
+
 
 function renderMap(){
  const groups=[...new Set(D.nodes.map(n=>n.group))];
- const legend=$('mode').value==='category'?[[C.single,'Single-node job'],[C.multi,'Multinode job'],[C.other,'Completing / other']]:[['#a78bfa','One consistent color per job']];
+ const legend=telemetryMode()?[['#df695f','Below 40%'],['#eba75b','40–69%'],['#92c8aa','70–89%'],['#48b785','90%+'],['#718094','Insufficient samples'],['#4a5668','No monitoring']]:$('mode').value==='category'?[[C.single,'Single-node job'],[C.multi,'Multinode job'],[C.other,'Completing / other']]:[['#a78bfa','One consistent color per job']];
  $('legend').innerHTML=legend.concat([[C.free,'Unallocated CPUs'],['#2dd4bf','Reserved RAM'],['#d98b96','Restricted state outline']]).map(([c,t])=>`<span><i class="swatch" style="background:${c}"></i>${t}</span>`).join('');
  $('map').innerHTML=groups.map(group=>`<section class="node-group" data-group="${esc(group)}"><h3>${esc(group)} <span class="note">${D.nodes.filter(n=>n.group===group).length} nodes</span></h3><div class="grid">`+D.nodes.filter(n=>n.group===group).map(n=>{
   const title=`${n.name} · ${n.state}\n${n.allocated}/${n.total} allocated CPUs; ${n.free} unallocated\n${gib(n.memAllocated)}/${gib(n.mem)} GiB reserved RAM${n.allocationDelta?'\nSnapshot difference: '+n.allocationDelta+' CPUs':''}`;
-  return `<div role="button" tabindex="0" class="node ${n.blocked?'restricted':''}" data-node="${esc(n.name)}" title="${esc(title)}"><div class="node-name"><b>${esc(n.name)}${n.allocationDelta?'*':''}</b><small>${n.jobs.length}j</small></div><div class="bar">`+n.jobs.map(p=>{const j=D.jobs[p.job];return `<span class="segment" data-job="${p.job}" title="${esc(j.id+' · '+j.user+' · '+p.cpus+'/'+n.total+' CPUs')}" style="width:${100*p.cpus/Math.max(1,n.total)}%;background:${color(j)}"></span>`}).join('')+`</div><div class="mem"><div style="width:${Math.max(0,Math.min(100,100*n.memAllocated/Math.max(1,n.mem)))}%"></div></div><div class="free-label">${n.allocated}/${n.total} · ${n.free} free</div></div>`;
+  return `<div role="button" tabindex="0" class="node ${n.blocked?'restricted':''}${telemetryMode()&&!monitored.has(n.name)?' telemetry-missing':''}${telemetryMode()&&monitored.get(n.name)?.cpu===false?' telemetry-memory-only':''}" data-node="${esc(n.name)}" title="${esc(title)}"><div class="node-name"><b>${esc(n.name)}${n.allocationDelta?'*':''}</b><small>${n.jobs.length}j</small></div><div class="bar">`+n.jobs.map(p=>{const j=D.jobs[p.job],record=telemetryFor(n.name,j),metric=$('mode').value==='cpu-use'?'cpu':'memory',amount=record?.[metric];const detail=telemetryMode()?` · ${metric==='cpu'?'2h CPU':'memory peak'}: ${amount==null?'unavailable':amount.toFixed(1)+'%'}`:'';return `<span class="segment" data-job="${p.job}" title="${esc(j.id+' · '+j.user+' · '+p.cpus+'/'+n.total+' CPUs'+detail)}" style="width:${100*p.cpus/Math.max(1,n.total)}%;background:${telemetryMode()?measuredColor(n.name,j):color(j)}"></span>`}).join('')+`</div><div class="mem"><div style="width:${Math.max(0,Math.min(100,100*n.memAllocated/Math.max(1,n.mem)))}%"></div></div><div class="free-label">${n.allocated}/${n.total} · ${n.free} free</div></div>`;
  }).join('')+'</div></section>').join('');
  nodeElements=[...document.querySelectorAll('.node[data-node]')];
  segmentElements=[...document.querySelectorAll('.segment[data-job]')];
  groupElements=[...document.querySelectorAll('.node-group')];
  nodeElements.forEach(el=>{
-  el.onclick=event=>{selectedNode=el.dataset.node;const segment=event.target.closest('[data-job]');if(segment&&$('mode').value==='job')pin(+segment.dataset.job);else applyHighlight()};
+  el.onmouseenter=()=>{hoveredNode=el.dataset.node;applyHighlight()};el.onmouseleave=()=>{hoveredNode=null;hovered=null;applyHighlight()};el.onclick=event=>{selectedNode=el.dataset.node;const segment=event.target.closest('[data-job]');if(segment)pin(+segment.dataset.job);else applyHighlight()};
   el.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();el.click()}};
  });
+ segmentElements.forEach(el=>{el.onmouseenter=()=>{hovered=+el.dataset.job;applyHighlight()};el.onmouseleave=()=>{hovered=null;applyHighlight()};el.onfocus=()=>{hovered=+el.dataset.job;applyHighlight()};el.onblur=()=>{hovered=null;applyHighlight()}});
  applyHighlight();
 }
 
@@ -90,15 +116,15 @@ function pin(index){
 
 function renderPanel(job){
  if(job){
-  $('panel').innerHTML=`<h2>${esc(job.id)}</h2><p>${esc(job.user)} · ${esc(job.name)}<br>${category(job)} · ${job.nodes} nodes · ${job.cpus} CPUs</p><h3>CPUs on each node</h3><div class="mini-spread">`+job.placements.map(p=>`<div class="mini-node">${esc(p.node)}<b>${p.cpus}/${p.total}</b></div>`).join('')+`</div><p class="note">${pinned===job.index?'Pinned selection. Clear it or click the ID again to release.':'Hover preview. Click the job ID to keep this spread selected.'}</p>`;
-  return;
+  $('panel').innerHTML=`<h2>${esc(job.id)}</h2><p>${esc(job.user)} · ${esc(job.name)}<br>${category(job)} · ${job.nodes} nodes · ${job.cpus} CPUs</p><h3>CPUs on each node</h3><div class="mini-spread">`+job.placements.map(p=>`<div class="mini-node">${esc(p.node)}<b>${p.cpus}/${p.total}</b></div>`).join('')+`</div><p class="note">${pinned===job.index?'Pinned selection. Clear it or click the ID again to release.':'Hover preview. Click the job ID to keep this spread selected.'}</p>${telemetryDetail(job.placements.find(p=>p.node===(hoveredNode||selectedNode))?.node||job.placements[0]?.node||'',job)}`;
+  wireTelemetryHistory();return;
  }
- const n=D.nodes.find(n=>n.name===selectedNode);
+ const n=D.nodes.find(n=>n.name===(hoveredNode||selectedNode));
  if(!n){$('panel').innerHTML=`<h2>Explore the cluster</h2><p>${D.summary.partialNodes} partially allocated nodes<br>${D.summary.sharedNodes} nodes sharing multiple jobs<br>${D.summary.mixedTypeNodes} nodes hosting both job categories<br>${D.summary.memoryBlocked} nodes with free CPUs and no unallocated RAM</p><h3>Job spread</h3><p>The table below lists the exact CPU allocation on every node for each job. Hover to preview; click to pin. </p><p class="note">Click a node for its job list and CPU-ID grid.</p>`;return}
  const cells=Array.from({length:n.total},()=>[]);
  for(const p of n.jobs)for(const range of p.ids.split(',')){const a=range.split('-').map(Number);for(let i=a[0];i<=(a[1]??a[0]);i++)if(cells[i])cells[i].push(p.job)}
- $('panel').innerHTML=`<h2>${esc(n.name)}</h2><p>${esc(n.state)}<br>${n.allocated}/${n.total} CPUs allocated<br>${gib(n.memAllocated)}/${gib(n.mem)} GiB RAM reserved<br>${gib(n.memFree)} GiB unallocated RAM</p>${n.allocationDelta?`<p class="badge">Job details differ from CPUAlloc by ${n.allocationDelta} CPUs.</p>`:''}<h3>CPU IDs, left to right</h3><div class="cores">`+cells.map((js,i)=>`<div class="core" title="CPU ${i}: ${js.length?js.map(j=>esc(D.jobs[j].id)).join(', '):(masterQuery()?'other jobs or unallocated':'unallocated')}" style="background:${js.length?color(D.jobs[js[0]]):C.free}"></div>`).join('')+`</div><p class="note">Partitions: ${esc(n.partitions)}<br>Configured GRES: ${esc(n.gres)}</p>`+n.jobs.map(p=>{const j=D.jobs[p.job];return `<div class="job"><button class="panel-job" data-job="${p.job}">${esc(j.id)}</button> · ${esc(j.user)}<br>${p.cpus}/${n.total} CPUs here · ${gib(p.mem)} GiB<br>${j.nodes} total nodes</div>`}).join('');
- document.querySelectorAll('.panel-job').forEach(b=>b.onclick=()=>pin(+b.dataset.job));
+ $('panel').innerHTML=`<h2>${esc(n.name)}</h2><p>${esc(n.state)}<br>${n.allocated}/${n.total} CPUs allocated<br>${gib(n.memAllocated)}/${gib(n.mem)} GiB RAM reserved<br>${gib(n.memFree)} GiB unallocated RAM</p>${n.allocationDelta?`<p class="badge">Job details differ from CPUAlloc by ${n.allocationDelta} CPUs.</p>`:''}<h3>CPU IDs, left to right</h3><div class="cores">`+cells.map((js,i)=>`<div class="core" title="CPU ${i}: ${js.length?js.map(j=>esc(D.jobs[j].id)).join(', '):(masterQuery()?'other jobs or unallocated':'unallocated')}" style="background:${js.length?color(D.jobs[js[0]]):C.free}"></div>`).join('')+`</div><p class="note">Partitions: ${esc(n.partitions)}<br>Configured GRES: ${esc(n.gres)}</p>${telemetryDetail(n.name,null)}`+n.jobs.map(p=>{const j=D.jobs[p.job];return `<div class="job"><button class="panel-job" data-job="${p.job}">${esc(j.id)}</button> · ${esc(j.user)}<br>${p.cpus}/${n.total} CPUs here · ${gib(p.mem)} GiB<br>${j.nodes} total nodes</div>`}).join('');
+ document.querySelectorAll('.panel-job').forEach(b=>b.onclick=()=>pin(+b.dataset.job));wireTelemetryHistory();
 }
 
 function jobInSelectedGroup(job){
@@ -205,7 +231,7 @@ for(const id of ['cpu-min','cpu-max'])$(id).oninput=()=>{
  hovered=null;if(pinned!==null&&!jobInCpuRange(D.jobs[pinned]))pinned=null;renderTable();
 };
 $('clear').onclick=()=>{hovered=null;pinned=null;applyHighlight()};
-$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;renderAccountChart();for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';renderMap();renderTable()};
+$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;renderAccountChart();for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';renderMap();renderTable()};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')$('clear').click()});
 $('download').onclick=()=>{const url=URL.createObjectURL(new Blob([csvText(filteredJobs())],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='slurm-job-allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 renderMap();renderTable();
