@@ -35,12 +35,43 @@ function chart(host,points,kind,start,end){
  hit.addEventListener('pointerleave',()=>cursor.setAttribute('visibility','hidden'));
  host.tabIndex=0;host.onfocus=()=>show(points.length-1);host.onkeydown=event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const current=Number(host.dataset.point||points.length-1),next=Math.max(0,Math.min(points.length-1,current+(event.key==='ArrowRight'?1:-1)));host.dataset.point=String(next);show(next);}};
 }
+function renderNodeUseMap(rows,now){
+ const mode=get('cpu-node-map-metric').value,lowOnly=get('cpu-node-map-low').checked;
+ const nodeInfo=new Map((D.nodes||[]).map(node=>[node.name,node]));
+ const health=new Map(data.nodes||[]),byNode=new Map();
+ for(const node of health.keys())byNode.set(node,[]);
+ for(const row of rows){
+  const points=row[3],last=points[points.length-1];if(!last||last[0]<now-900)continue;
+  const window=points.filter(p=>p[0]>=now-7200);
+  const enough=window.length>=18&&window[window.length-1][0]-window[0][0]>=5400;
+  const cpu=enough?100*window.reduce((n,p)=>n+p[1],0)/window.reduce((n,p)=>n+p[2],0):null;
+  const peak=enough&&last[5]!==null&&last[5]!==undefined?100*last[5]/last[4]:null;
+  const pct=mode==='cpu'?cpu:peak,low=pct!==null&&pct<(mode==='cpu'?70:75);
+  const level=pct===null?'unknown':low?'low':pct<90?'mid':'high';
+  if(!byNode.has(row[0]))byNode.set(row[0],[]);
+  byNode.get(row[0]).push({id:row[1],user:row[2],cpus:last[2],cpu,peak,pct,low,level});
+ }
+ let lowTotal=0;
+ get('cpu-node-map').innerHTML=[...byNode].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true})).map(([node,jobs])=>{
+  jobs.sort((a,b)=>b.cpus-a.cpus||a.id.localeCompare(b.id));
+  const total=nodeInfo.get(node)?.total||jobs.reduce((n,j)=>n+j.cpus,0)||1;
+  const low=jobs.filter(j=>j.low);lowTotal+=low.length;
+  const segments=jobs.map(job=>{const width=Math.max(.5,Math.min(100,100*job.cpus/total)),label=job.pct===null?'?':fmt(job.pct)+'%';
+   const title=`${node} · job ${job.id} (${job.user}) · ${fmt(job.cpus)} assigned CPUs · 2h CPU ${job.cpu===null?'insufficient data':fmt(job.cpu)+'%'} · memory peak ${job.peak===null?'insufficient data':fmt(job.peak)+'% of limit'}`;
+   return `<button type="button" class="cpu-node-segment is-${job.level}${lowOnly&&!job.low?' is-muted':''}" style="width:${width}%" data-cpu-node-job="${safe(job.id)}" title="${safe(title)}" aria-label="${safe(title)}">${width>=17?safe(job.id):width>=9?label:''}</button>`;}).join('');
+  const pills=low.slice(0,9).map(job=>`<button type="button" class="cpu-node-job" data-cpu-node-job="${safe(job.id)}" title="${safe(job.user)} · ${mode==='cpu'?'2h CPU':'memory peak'} ${fmt(job.pct)}%">${safe(job.id)} <b>${fmt(job.pct)}%</b></button>`).join('');
+  return `<div class="cpu-node-card${health.get(node)?'':' is-unavailable'}"><div class="cpu-node-card-head"><b>${safe(node)}</b><span>${health.get(node)?`${low.length} low · ${jobs.length} jobs`:'Telemetry unavailable'}</span></div><div class="cpu-node-bar">${segments}</div><div class="cpu-node-jobs">${pills||`<span class="note">${jobs.length?'No classified low-use jobs':'No matching jobs'}</span>`}</div></div>`;
+ }).join('');
+ get('cpu-node-map-count').textContent=`${lowTotal} low-use job/node allocations · ${mode==='cpu'?'below 70% 2h CPU':'below 75% memory peak'}`;
+ get('cpu-node-map').querySelectorAll('[data-cpu-node-job]').forEach(button=>button.onclick=()=>{scopeEl.value='job';searchEl.value=button.dataset.cpuNodeJob;render();get('cpu-memory-history').scrollIntoView({behavior:'smooth',block:'start'});});
+}
 function render(){
  const now=data.collectedEpoch||Math.floor(Date.now()/1000),hours=Number(periodEl.value),cutoff=now-hours*3600,rows=matching(),points=summarize(rows,cutoff);
  const scope=scopeEl.value,query=searchEl.value.trim();
  const health=data.nodes||[],healthy=health.filter(row=>row[1]).map(row=>row[0]);
  get('cpu-memory-coverage').innerHTML=health.length?`Monitored nodes: ${health.map(([node,up])=>`<span class="${up?'':'is-down'}">${safe(node)} ${up?'●':'○'}</span>`).join(' · ')} · ● reporting · ○ unavailable`:'No node health information';
  get('cpu-memory-status').textContent=[data.error||'',data.collectedAt?'Sampled '+data.collectedAt.replace('T',' ').slice(0,19):'',`${rows.length} job/node series · ${points.length} complete time samples`,`${healthy.length}/${health.length||7} nodes reporting`].filter(Boolean).join(' · ');
+ renderNodeUseMap(rows,now);
  if(!points.length){get('cpu-memory-summary').innerHTML='';get('cpu-memory-cpu-chart').innerHTML='<p class="empty">No CPU data for this selection.</p>';get('cpu-memory-mem-chart').innerHTML='<p class="empty">No memory data for this selection.</p>';get('cpu-memory-detail').textContent=series.length?'Try a different user, job ID or period.':'CPU and memory telemetry has not been collected yet.';get('cpu-memory-rows').innerHTML='<tr><td colspan="5" class="empty">No current monitored jobs match.</td></tr>';return;}
  const avg=kind=>points.reduce((sum,p)=>sum+(kind==='cpu'?100*p.cpu/p.cpus:100*p.rss/p.limit),0)/points.length;
  const latest=points[points.length-1],start=(scope==='job'||(scope==='all'&&/^\d+(?:_\d+)?$/.test(query)))?points[0].t:cutoff,end=now;
@@ -54,6 +85,6 @@ function render(){
 }
 const suggestions=[...new Set(series.flatMap(row=>[row[1],row[2]]))].sort();
 get('cpu-memory-suggestions').innerHTML=suggestions.slice(0,2000).map(v=>`<option value="${safe(v)}"></option>`).join('');
-scopeEl.onchange=render;searchEl.oninput=render;periodEl.onchange=render;
+scopeEl.onchange=render;searchEl.oninput=render;periodEl.onchange=render;get('cpu-node-map-metric').onchange=render;get('cpu-node-map-low').onchange=render;
 try{render();}catch(error){get('cpu-memory-status').textContent='CPU and memory chart error: '+String(error);}
 })();
