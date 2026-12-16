@@ -218,7 +218,7 @@ renderStats();
 $('group').innerHTML='<option value="all">All</option>'+[...new Set(D.nodes.map(n=>n.group))].map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('');
 $('validation-title').textContent=`Snapshot validation: ${D.summary.mismatches.length} node differences, ${D.warnings.length} detail notes`;
 $('validation').innerHTML='<p>Collection: '+esc(D.started)+' to '+esc(D.ended)+'. Running-job counts exclude completing, suspended and configuring allocations. Heterogeneous-job components count as separate Slurm allocation records.</p>'+D.summary.mismatches.map(m=>`<p>${esc(m.node)}: job CPU details minus node CPUAlloc = ${m.delta}. Its bars show detailed job allocations.</p>`).join('')+D.warnings.map(w=>`<p>${esc(w)}</p>`).join('');
-$('mode').onchange=renderMap;
+$('mode').onchange=()=>{hovered=null;hoveredNode=null;renderMap()};
 $('group').onchange=()=>{hovered=null;if(pinned!==null&&!jobInSelectedGroup(D.jobs[pinned]))pinned=null;selectedNode=null;renderTable()};
 for(const id of ['partial','highlight'])$(id).onchange=()=>{hovered=null;applyHighlight()};
 $('node-search').oninput=applyHighlight;
