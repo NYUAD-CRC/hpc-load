@@ -40,30 +40,50 @@ for(const row of telemetry.series||[]){
  const window=points.filter(p=>p[0]>=telemetryNow-7200),cpuSamples=window.filter(p=>p[1]!==null);
  const cpu=cpuSamples.length>=9&&cpuSamples[cpuSamples.length-1][0]-cpuSamples[0][0]>=5400?100*cpuSamples.reduce((n,p)=>n+p[1],0)/cpuSamples.reduce((n,p)=>n+p[2],0):null;
  const memory=window.length>=9&&window[window.length-1][0]-window[0][0]>=5400&&last[5]!=null?100*last[5]/last[4]:null;
- measured.set(row[0]+'|'+row[1]+'|'+row[2],{cpu,memory,used:last[1],assigned:last[2],rss:last[3],limit:last[4],stamp:last[0]});
+ measured.set(row[0]+'|'+row[1]+'|'+row[2],{cpu,memory,used:last[1],assigned:last[2],rss:last[3],limit:last[4],peakGiB:last[5],stamp:last[0]});
 }
 const telemetryFor=(node,job)=>measured.get(node+'|'+job.id+'|'+job.user);
-const telemetryMode=()=>['cpu-use','mem-use'].includes($('mode').value);
-const measuredColor=(node,job)=>{const record=telemetryFor(node,job),value=record?.[$('mode').value==='cpu-use'?'cpu':'memory'];return value==null?(monitored.has(node)?'#718094':'#4a5668'):value<40?'#df695f':value<70?'#eba75b':value<90?'#92c8aa':'#48b785'};
+const telemetryMode=()=>$('mode').value==='underuse';
+const jobUseCache=new Map();
+function jobUse(job){
+ if(jobUseCache.has(job.index))return jobUseCache.get(job.index);
+ const placements=job.placements||[],records=placements.map(p=>telemetryFor(p.node,job));
+ const requested=job.requestedMemoryGiB==null?null:Number(job.requestedMemoryGiB),allocated=placements.reduce((n,p)=>n+(p.mem||0)/1024,0);
+ const memoryEligible=requested!==null&&Number.isFinite(requested)&&requested>3.75*job.cpus;
+ const cpuComplete=placements.length>0&&records.every(r=>r&&r.cpu!==null);
+ const memoryComplete=placements.length>0&&records.every(r=>r&&r.peakGiB!==null)&&allocated>0;
+ const cpu=cpuComplete?records.reduce((n,r,i)=>n+r.cpu*placements[i].cpus,0)/placements.reduce((n,p)=>n+p.cpus,0):null;
+ const peak=memoryComplete?100*records.reduce((n,r)=>n+r.peakGiB,0)/allocated:null;
+ const cpuLow=cpu!==null&&cpu<75,memoryLow=memoryEligible&&peak!==null&&peak<75;
+ const complete=cpu!==null&&requested!==null&&(!memoryEligible||peak!==null);
+ const status=job.state!=='RUNNING'||!placements.length?'unknown':cpuLow||memoryLow?'underused':complete?'adequate':'unknown';
+ const reasons=[cpuLow?'CPU below 75%':null,memoryLow?'Memory peak below 75%':null].filter(Boolean);
+ const result={status,reasons,cpu,peak,requested:requested!==null&&Number.isFinite(requested)?requested:null,allocated,memoryEligible,cpuComplete,memoryComplete};
+ jobUseCache.set(job.index,result);return result;
+}
+const measuredColor=job=>({underused:'#e97569',adequate:'#55bf91',unknown:'#718094'})[jobUse(job).status];
 function telemetryDetail(node,job){
  const record=job?telemetryFor(node,job):null,state=monitored.get(node),label=job?`Job ${job.id} on ${node}`:node;
- if(!state)return `<div class="telemetry-detail"><b>${esc(label)}</b><p class="note">No CPU or memory telemetry for this node.</p></div>`;
- if(!state.up)return `<div class="telemetry-detail"><b>${esc(label)}</b><p class="note">Monitoring target unavailable at the last sample.</p></div>`;
- if(!job)return `<div class="telemetry-detail"><b>Measured use</b><p class="note">${state.cpu?'CPU and memory':'Memory only; CPU counter unavailable'}. Select a job block for its measurements.</p></div>`;
- if(!record)return `<div class="telemetry-detail"><b>Measured use on ${esc(node)}</b><p class="note">No recent matching cgroup sample for this job.</p></div>`;
- const value=v=>v===null?'Insufficient samples':v.toFixed(1)+'%';
- return `<div class="telemetry-detail"><b>Measured use on ${esc(node)}</b><p>2h CPU average: ${value(record.cpu)}<br>Current CPU: ${record.used===null?'Unavailable':record.used.toFixed(1)+' / '+record.assigned+' cores'}<br>Memory peak / limit: ${value(record.memory)}<br>Current RSS: ${record.rss.toFixed(1)} / ${record.limit.toFixed(1)} GiB</p><button type="button" class="monitor-history" data-monitor-job="${esc(job.id)}">View job history</button></div>`;
+ if(!job){
+  if(!state)return `<div class="telemetry-detail"><b>${esc(label)}</b><p class="note">No CPU or memory telemetry for this node.</p></div>`;
+  return `<div class="telemetry-detail"><b>Measured use</b><p class="note">${state.up?(state.cpu?'CPU and memory':'Memory only; CPU counter unavailable'):'Monitoring target unavailable'}. Select a job block for its measurements.</p></div>`;
+ }
+ const use=jobUse(job),value=v=>v===null?'Unavailable':v.toFixed(1)+'%';
+ const status=use.status==='underused'?'Underutilized · '+use.reasons.join(' and '):use.status==='adequate'?'At or above thresholds':'Insufficient job-wide measurements';
+ const summary=`<div class="telemetry-detail"><b>${esc(status)}</b><p>Job-wide 2h CPU: ${value(use.cpu)}<br>Requested memory: ${use.requested===null?'Unknown':use.requested.toFixed(1)+' GiB'} · ${use.memoryEligible?'above':'at or below'} 3.75 GiB/CPU threshold<br>Allocated memory: ${use.allocated.toFixed(1)} GiB<br>Job-wide peak / allocated memory: ${use.memoryEligible?value(use.peak):'Not assessed below request threshold'}</p></div>`;
+ if(!state||!state.up||!record)return summary+`<p class="note">${!state?'No telemetry for '+esc(node):!state.up?'Monitoring target unavailable':'No recent matching cgroup sample on '+esc(node)}.</p>`;
+ return summary+`<div class="telemetry-detail"><b>On ${esc(node)}</b><p>2h CPU average: ${value(record.cpu)}<br>Current CPU: ${record.used===null?'Unavailable':record.used.toFixed(1)+' / '+record.assigned+' cores'}<br>Memory peak charge: ${record.peakGiB===null?'Unavailable':record.peakGiB.toFixed(1)+' GiB'}<br>Current RSS: ${record.rss.toFixed(1)} / ${record.limit.toFixed(1)} GiB</p><button type="button" class="monitor-history" data-monitor-job="${esc(job.id)}">View job history</button></div>`;
 }
 function wireTelemetryHistory(){document.querySelectorAll('#panel .monitor-history').forEach(button=>button.onclick=()=>{const scope=$('cpu-memory-scope'),search=$('cpu-memory-search');scope.value='job';search.value=button.dataset.monitorJob;search.dispatchEvent(new Event('input'));$('cpu-memory-history').scrollIntoView({behavior:'smooth',block:'start'})});}
 
 
 function renderMap(){
  const groups=[...new Set(D.nodes.map(n=>n.group))];
- const legend=telemetryMode()?[['#df695f','Below 40%'],['#eba75b','40–69%'],['#92c8aa','70–89%'],['#48b785','90%+'],['#718094','Insufficient samples'],['#4a5668','No monitoring']]:$('mode').value==='category'?[[C.single,'Single-node job'],[C.multi,'Multinode job'],[C.other,'Completing / other']]:[['#a78bfa','One consistent color per job']];
- $('legend').innerHTML=legend.concat([[C.free,'Unallocated CPUs'],['#2dd4bf','Reserved RAM'],['#d98b96','Restricted state outline']]).map(([c,t])=>`<span><i class="swatch" style="background:${c}"></i>${t}</span>`).join('');
+ const legend=telemetryMode()?[['#e97569','Underutilized'],['#55bf91','At or above thresholds'],['#718094','Insufficient measurements']]:$('mode').value==='category'?[[C.single,'Single-node job'],[C.multi,'Multinode job'],[C.other,'Completing / other']]:[['#a78bfa','One consistent color per job']];
+ $('legend').innerHTML=legend.concat([[C.free,'Unallocated CPUs'],['#2dd4bf','Reserved RAM'],['#d98b96','Restricted state outline']]).map(([c,t])=>`<span><i class="swatch" style="background:${c}"></i>${t}</span>`).join('')+(telemetryMode()?'<span class="note">CPU &lt;75%, or peak memory &lt;75% when requested memory &gt;3.75 GiB per CPU. Requires measurements from every job node.</span>':'');
  $('map').innerHTML=groups.map(group=>`<section class="node-group" data-group="${esc(group)}"><h3>${esc(group)} <span class="note">${D.nodes.filter(n=>n.group===group).length} nodes</span></h3><div class="grid">`+D.nodes.filter(n=>n.group===group).map(n=>{
   const title=`${n.name} · ${n.state}\n${n.allocated}/${n.total} allocated CPUs; ${n.free} unallocated\n${gib(n.memAllocated)}/${gib(n.mem)} GiB reserved RAM${n.allocationDelta?'\nSnapshot difference: '+n.allocationDelta+' CPUs':''}`;
-  return `<div role="button" tabindex="0" class="node ${n.blocked?'restricted':''}${telemetryMode()&&!monitored.has(n.name)?' telemetry-missing':''}${telemetryMode()&&monitored.get(n.name)?.cpu===false?' telemetry-memory-only':''}" data-node="${esc(n.name)}" title="${esc(title)}"><div class="node-name"><b>${esc(n.name)}${n.allocationDelta?'*':''}</b><small>${n.jobs.length}j</small></div><div class="bar">`+n.jobs.map(p=>{const j=D.jobs[p.job],record=telemetryFor(n.name,j),metric=$('mode').value==='cpu-use'?'cpu':'memory',amount=record?.[metric];const detail=telemetryMode()?` · ${metric==='cpu'?'2h CPU':'memory peak'}: ${amount==null?'unavailable':amount.toFixed(1)+'%'}`:'';return `<span class="segment" data-job="${p.job}" title="${esc(j.id+' · '+j.user+' · '+p.cpus+'/'+n.total+' CPUs'+detail)}" style="width:${100*p.cpus/Math.max(1,n.total)}%;background:${telemetryMode()?measuredColor(n.name,j):color(j)}"></span>`}).join('')+`</div><div class="mem"><div style="width:${Math.max(0,Math.min(100,100*n.memAllocated/Math.max(1,n.mem)))}%"></div></div><div class="free-label">${n.allocated}/${n.total} · ${n.free} free</div></div>`;
+  return `<div role="button" tabindex="0" class="node ${n.blocked?'restricted':''}${telemetryMode()&&!monitored.has(n.name)?' telemetry-missing':''}${telemetryMode()&&monitored.get(n.name)?.cpu===false?' telemetry-memory-only':''}" data-node="${esc(n.name)}" title="${esc(title)}"><div class="node-name"><b>${esc(n.name)}${n.allocationDelta?'*':''}</b><small>${n.jobs.length}j</small></div><div class="bar">`+n.jobs.map(p=>{const j=D.jobs[p.job],use=jobUse(j);const detail=telemetryMode()?` · ${use.status==='underused'?use.reasons.join(' and '):use.status==='adequate'?'at or above thresholds':'insufficient job-wide measurements'}`:'';return `<span class="segment" data-job="${p.job}" title="${esc(j.id+' · '+j.user+' · '+p.cpus+'/'+n.total+' CPUs'+detail)}" style="width:${100*p.cpus/Math.max(1,n.total)}%;background:${telemetryMode()?measuredColor(j):color(j)}"></span>`}).join('')+`</div><div class="mem"><div style="width:${Math.max(0,Math.min(100,100*n.memAllocated/Math.max(1,n.mem)))}%"></div></div><div class="free-label">${n.allocated}/${n.total} · ${n.free} free</div></div>`;
  }).join('')+'</div></section>').join('');
  nodeElements=[...document.querySelectorAll('.node[data-node]')];
  segmentElements=[...document.querySelectorAll('.segment[data-job]')];
