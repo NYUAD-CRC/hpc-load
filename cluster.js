@@ -1,4 +1,4 @@
-let accountChartSelection=null;
+let accountChartSelection=null,chartDisplayMode='bars';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const C={single:'#60a5fa',multi:'#a78bfa',other:'#fbbf24',free:'#415069'};
@@ -268,7 +268,7 @@ for(const id of ['cpu-min','cpu-max'])$(id).oninput=()=>{
  hovered=null;if(pinned!==null&&!jobInCpuRange(D.jobs[pinned]))pinned=null;renderTable();
 };
 $('clear').onclick=()=>{hovered=null;pinned=null;applyHighlight()};
-$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;renderAccountChart();for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';$('underuse-search').value='';renderMap();renderTable();renderUnderuseTables()};
+$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;setChartDisplayMode('bars');for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';$('underuse-search').value='';renderMap();renderTable();renderUnderuseTables()};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')$('clear').click()});
 $('download').onclick=()=>{const url=URL.createObjectURL(new Blob([csvText(filteredJobs())],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='slurm-job-allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 renderMap();renderTable();renderUnderuseTables();
@@ -501,8 +501,41 @@ function renderPendingAccountChart(){
 $('pending-chart-reason').onchange=()=>{renderPendingAccountChart();};
 $('pending-account-chart-clear').onclick=()=>{accountChartSelection=null;renderTable();renderPending();renderAccountChart();};
 
+function accountGroupColor(name){
+ let hash=5381;for(const character of name)hash=((hash*33)^character.charCodeAt(0))>>>0;
+ return `hsl(${hash%360},68%,58%)`;
+}
+function renderAccountPie(rows,metric,unit){
+ const total=rows.reduce((sum,a)=>sum+a.cpus,0),jobs=rows.reduce((sum,a)=>sum+a.jobs,0);
+ if(!rows.length||total<=0)return '<p class="chart-pie-empty">No matching jobs with a positive resource total.</p>';
+ let angle=0,inner='',outer='';
+ rows.forEach((a,i)=>{
+  const start=angle,width=360*a.cpus/total,end=start+width,color=accountGroupColor(a.name);
+  angle=end;if(width<=0)return;
+  const selected=accountChartSelection?.account===a.name;
+  const groupLabel=`${a.name}: ${a.cpus.toLocaleString()} ${metric} ${unit} · ${a.jobs.toLocaleString()} jobs · ${(a.cpus/total*100).toFixed(1)}% of chart`;
+  inner+=`<path class="account-pie-slice${selected?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" d="${fairshareArc(start,Math.min(end,start+359.999),53,94)}" fill="${color}" aria-label="${esc(groupLabel)}"/>`;
+  let userAngle=start;
+  a.users.forEach((u,k)=>{
+   const userWidth=width*u.cpus/a.cpus,userEnd=userAngle+userWidth;
+   if(userWidth>0){const label=`${a.name} / ${u.name}: ${u.cpus.toLocaleString()} ${metric} ${unit} · ${u.jobs.toLocaleString()} jobs · ${(u.cpus/a.cpus*100).toFixed(1)}% of group`;
+    outer+=`<path class="account-pie-slice${selected&&accountChartSelection.user===u.name?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" data-user-row="${k}" d="${fairshareArc(userAngle,Math.min(userEnd,userAngle+359.999),101,145)}" fill="${accountUserColor(u.name)}" aria-label="${esc(label)}"/>`;
+   }userAngle=userEnd;
+  });
+ });
+ const legend=rows.map((a,i)=>`<button type="button" data-account-row="${i}" class="${accountChartSelection?.account===a.name?'is-selected':''}" aria-label="${esc(a.name+': '+a.cpus.toLocaleString()+' '+unit+' across '+a.jobs.toLocaleString()+' jobs')}" title="${esc(a.name+': '+a.jobs.toLocaleString()+' jobs')}"><i style="background:${accountGroupColor(a.name)}"></i><span class="account-pie-name">${esc(a.name)}</span><b>${a.cpus.toLocaleString()}</b><small>${a.jobs.toLocaleString()}j</small></button>`).join('');
+ return `<div class="account-pie-figure"><svg viewBox="0 0 340 340" role="group" aria-label="${metric} ${unit} by account or condo, with users in the outer ring">${inner}${outer}<circle class="account-pie-center" cx="170" cy="170" r="47"/><text class="account-pie-center-value" x="170" y="163">${total.toLocaleString()}</text><text class="account-pie-center-unit" x="170" y="183">${unit}</text><text class="account-pie-center-jobs" x="170" y="201">${jobs.toLocaleString()} jobs</text></svg></div><div class="account-pie-legend" aria-label="Account and condo totals">${legend}</div>`;
+}
+function setChartDisplayMode(mode){
+ chartDisplayMode=mode==='pie'?'pie':'bars';
+ document.querySelectorAll('[data-chart-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.chartView===chartDisplayMode)));
+ renderAccountChart();
+}
+document.querySelectorAll('[data-chart-view]').forEach(button=>button.onclick=()=>setChartDisplayMode(button.dataset.chartView));
+
 function polishAccountChart(id,rows,metric,unit='CPUs'){
  const chart=$(id);
+ chart.classList.remove('chart-pie');
  orientAllocatedChart(chart,id);
  const total=rows.reduce((sum,a)=>sum+a.cpus,0),totalJobs=rows.reduce((sum,a)=>sum+a.jobs,0),users=new Set(rows.flatMap(a=>a.users.map(u=>u.name)));
  let summary=$(id+'-summary');
@@ -511,6 +544,26 @@ function polishAccountChart(id,rows,metric,unit='CPUs'){
  let tip=$('account-chart-tooltip');
  if(!tip){tip=document.createElement('div');tip.id='account-chart-tooltip';tip.className='chart-tip';tip.hidden=true;document.body.append(tip);}
  tip.hidden=true;
+ if(chartDisplayMode==='pie'){
+  chart.classList.remove('chart-vertical');chart.classList.add('chart-pie');
+  chart.innerHTML=renderAccountPie(rows,metric,unit);
+  chart.querySelectorAll('.account-pie-slice,.account-pie-legend button').forEach(element=>{
+   const a=rows[Number(element.dataset.accountRow)],u=element.hasAttribute('data-user-row')?a.users[Number(element.dataset.userRow)]:null;
+   const show=event=>{
+    const amount=u?u.cpus:a.cpus,count=u?u.jobs:a.jobs,share=u?100*u.cpus/a.cpus:100*a.cpus/Math.max(1,total);
+    tip.innerHTML=`<strong>${esc(a.name)}</strong>${u?`<span class="tip-user">${esc(u.name)}</span>`:''}<br><b>${amount.toLocaleString()}</b> ${metric} ${unit}<br>${share.toFixed(1)}% of ${u?'group':'chart'} · ${count.toLocaleString()} jobs<br><small>Click to filter job tables</small>`;
+    tip.hidden=false;const rect=element.getBoundingClientRect();
+    const x=event.clientX||rect.left,y=event.clientY||rect.bottom;
+    tip.style.left=Math.max(8,Math.min(x+14,window.innerWidth-tip.offsetWidth-12))+'px';
+    tip.style.top=Math.max(8,Math.min(y+14,window.innerHeight-tip.offsetHeight-12))+'px';
+    $(id+'-detail').textContent=element.getAttribute('aria-label')||element.title;
+   };
+   element.addEventListener('pointerenter',show);element.addEventListener('pointermove',show);element.addEventListener('focus',show);
+   for(const event of ['pointerleave','blur','click'])element.addEventListener(event,()=>{tip.hidden=true;});
+   if(element.tagName.toLowerCase()==='path')element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();element.click()}});
+  });
+  return;
+ }
  chart.querySelectorAll('.account-chart-segment').forEach(button=>{
   const a=rows[+button.dataset.accountRow],u=a.users[+button.dataset.userRow];
   const description=button.title;button.removeAttribute('title');
