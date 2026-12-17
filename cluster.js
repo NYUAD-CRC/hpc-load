@@ -507,7 +507,7 @@ function polishAccountChart(id,rows,metric,unit='CPUs'){
  const total=rows.reduce((sum,a)=>sum+a.cpus,0),totalJobs=rows.reduce((sum,a)=>sum+a.jobs,0),users=new Set(rows.flatMap(a=>a.users.map(u=>u.name)));
  let summary=$(id+'-summary');
  if(!summary){summary=document.createElement('div');summary.id=id+'-summary';summary.className='chart-summary';chart.parentElement.before(summary);}
- summary.innerHTML=`<span><b>${total.toLocaleString()}</b> ${metric} ${unit}</span><span><b>${totalJobs.toLocaleString()}</b> jobs plotted</span><span><b>${rows.length}</b> groups</span><span><b>${users.size}</b> users</span><span>Largest groups first</span>`;
+ summary.innerHTML=`<span class="chart-summary-primary"><b>${total.toLocaleString()}</b> ${metric} ${unit}</span><span class="chart-summary-jobs"><b>${totalJobs.toLocaleString()}</b> jobs plotted</span><span><b>${rows.length}</b> groups</span><span><b>${users.size}</b> users</span>`;
  let tip=$('account-chart-tooltip');
  if(!tip){tip=document.createElement('div');tip.id='account-chart-tooltip';tip.className='chart-tip';tip.hidden=true;document.body.append(tip);}
  tip.hidden=true;
@@ -524,6 +524,19 @@ function polishAccountChart(id,rows,metric,unit='CPUs'){
    tip.style.left=Math.max(8,Math.min(x+14,window.innerWidth-tip.offsetWidth-12))+'px';
    tip.style.top=Math.max(8,Math.min(y+14,window.innerHeight-tip.offsetHeight-12))+'px';
    $(id+'-detail').textContent=description;
+  };
+  button.addEventListener('pointerenter',show);button.addEventListener('pointermove',show);button.addEventListener('focus',show);
+  for(const event of ['pointerleave','blur','click'])button.addEventListener(event,()=>{tip.hidden=true;});
+ });
+ chart.querySelectorAll('.account-chart-label').forEach(button=>{
+  const group=rows[Number(button.dataset.accountRow)];
+  const show=event=>{
+   const top=group.users.slice(0,3).map(u=>`<span class="tip-breakdown"><i style="background:${accountUserColor(u.name)}"></i>${esc(u.name)}<b>${u.cpus.toLocaleString()} ${unit}</b></span>`).join('');
+   tip.innerHTML=`<strong>${esc(group.name)}</strong><span class="tip-user">${group.jobs.toLocaleString()} ${metric==='requested'?'pending':'running'} jobs · ${group.users.length} users</span><br><b>${group.cpus.toLocaleString()}</b> ${metric} ${unit}<div class="tip-breakdowns">${top}</div><small>Click to filter job tables</small>`;
+   tip.hidden=false;const rect=button.getBoundingClientRect();
+   const x=event.clientX||rect.left,y=event.clientY||rect.bottom;
+   tip.style.left=Math.max(8,Math.min(x+14,window.innerWidth-tip.offsetWidth-12))+'px';
+   tip.style.top=Math.max(8,Math.min(y+14,window.innerHeight-tip.offsetHeight-12))+'px';
   };
   button.addEventListener('pointerenter',show);button.addEventListener('pointermove',show);button.addEventListener('focus',show);
   for(const event of ['pointerleave','blur','click'])button.addEventListener(event,()=>{tip.hidden=true;});
