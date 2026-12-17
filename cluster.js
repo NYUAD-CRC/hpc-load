@@ -58,7 +58,7 @@ function jobUse(job){
  const complete=cpu!==null&&requested!==null&&(!memoryEligible||peak!==null);
  const status=job.state!=='RUNNING'||!placements.length?'unknown':cpuLow||memoryLow?'underused':complete?'adequate':'unknown';
  const reasons=[cpuLow?'CPU below 75%':null,memoryLow?'Memory peak below 75%':null].filter(Boolean);
- const result={status,reasons,cpu,peak,requested:requested!==null&&Number.isFinite(requested)?requested:null,allocated,memoryEligible,cpuComplete,memoryComplete};
+ const result={status,reasons,cpu,peak,requested:requested!==null&&Number.isFinite(requested)?requested:null,allocated,memoryEligible,cpuComplete,memoryComplete,cpuLow,memoryLow};
  jobUseCache.set(job.index,result);return result;
 }
 const measuredColor=job=>({underused:'#e97569',adequate:'#55bf91',unknown:'#718094'})[jobUse(job).status];
@@ -72,9 +72,24 @@ function telemetryDetail(node,job){
  const status=use.status==='underused'?'Underutilized · '+use.reasons.join(' and '):use.status==='adequate'?'At or above thresholds':'Insufficient job-wide measurements';
  const summary=`<div class="telemetry-detail"><b>${esc(status)}</b><p>Job-wide 2h CPU: ${value(use.cpu)}<br>Requested memory: ${use.requested===null?'Unknown':use.requested.toFixed(1)+' GiB'} · ${use.memoryEligible?'above':'at or below'} 3.75 GiB/CPU threshold<br>Allocated memory: ${use.allocated.toFixed(1)} GiB<br>Job-wide peak / allocated memory: ${use.memoryEligible?value(use.peak):'Not assessed below request threshold'}</p></div>`;
  if(!state||!state.up||!record)return summary+`<p class="note">${!state?'No telemetry for '+esc(node):!state.up?'Monitoring target unavailable':'No recent matching cgroup sample on '+esc(node)}.</p>`;
- return summary+`<div class="telemetry-detail"><b>On ${esc(node)}</b><p>2h CPU average: ${value(record.cpu)}<br>Current CPU: ${record.used===null?'Unavailable':record.used.toFixed(1)+' / '+record.assigned+' cores'}<br>Memory peak charge: ${record.peakGiB===null?'Unavailable':record.peakGiB.toFixed(1)+' GiB'}<br>Current RSS: ${record.rss.toFixed(1)} / ${record.limit.toFixed(1)} GiB</p><button type="button" class="monitor-history" data-monitor-job="${esc(job.id)}">View job history</button></div>`;
+ return summary+`<div class="telemetry-detail"><b>On ${esc(node)}</b><p>2h CPU average: ${value(record.cpu)}<br>Current CPU: ${record.used===null?'Unavailable':record.used.toFixed(1)+' / '+record.assigned+' cores'}<br>Memory peak charge: ${record.peakGiB===null?'Unavailable':record.peakGiB.toFixed(1)+' GiB'}<br>Current RSS: ${record.rss.toFixed(1)} / ${record.limit.toFixed(1)} GiB</p>${use.status==='underused'?`<button type="button" class="monitor-jump" data-monitor-job="${job.index}">View in underutilized tables</button>`:''}</div>`;
 }
-function wireTelemetryHistory(){document.querySelectorAll('#panel .monitor-history').forEach(button=>button.onclick=()=>{const scope=$('cpu-memory-scope'),search=$('cpu-memory-search');scope.value='job';search.value=button.dataset.monitorJob;search.dispatchEvent(new Event('input'));$('cpu-memory-history').scrollIntoView({behavior:'smooth',block:'start'})});}
+function wireUnderuseJump(){document.querySelectorAll('#panel .monitor-jump').forEach(button=>button.onclick=()=>{const index=Number(button.dataset.monitorJob);if($('underuse-search').value){$('underuse-search').value='';renderUnderuseTables()}const row=document.querySelector(`[data-underuse-job="${index}"]`);(row||$('underutilized-jobs')).scrollIntoView({behavior:'smooth',block:'center'})});}
+
+function renderUnderuseTables(){
+ const query=$('underuse-search').value.trim().toLowerCase();
+ const jobs=D.jobs.filter(j=>j.state==='RUNNING'&&matchesMaster(j)&&jobInSelectedGroup(j)&&(!query||[j.id,j.user,j.account,j.qos].some(v=>String(v||'').toLowerCase().includes(query))));
+ const cpu=jobs.filter(j=>jobUse(j).cpuLow).sort((a,b)=>b.cpus*(1-jobUse(b).cpu/100)-a.cpus*(1-jobUse(a).cpu/100)||compare(a.id,b.id));
+ const memory=jobs.filter(j=>jobUse(j).memoryLow).sort((a,b)=>(jobUse(b).allocated*(1-jobUse(b).peak/100))-(jobUse(a).allocated*(1-jobUse(a).peak/100))||compare(a.id,b.id));
+ const id=j=>`<button type="button" class="underuse-job" data-underuse-select="${j.index}" title="Select job ${esc(j.id)} in node map">${esc(j.id)}</button>`;
+ const shared=j=>`<td>${id(j)}</td><td>${esc(j.user)}</td><td>${esc(j.account||'—')}</td>`;
+ $('underuse-cpu-count').textContent=`${cpu.length} jobs`;
+ $('underuse-memory-count').textContent=`${memory.length} jobs`;
+ $('underuse-cpu-rows').innerHTML=cpu.map(j=>`<tr data-underuse-job="${j.index}">${shared(j)}<td>${j.cpus}</td><td class="underuse-value">${jobUse(j).cpu.toFixed(1)}%</td><td>${(j.cpus*(1-jobUse(j).cpu/100)).toFixed(1)}</td><td>${j.nodes}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">No CPU-underutilized jobs match.</td></tr>';
+ $('underuse-memory-rows').innerHTML=memory.map(j=>{const u=jobUse(j);return `<tr data-underuse-job="${j.index}">${shared(j)}<td>${u.requested.toFixed(1)} GiB</td><td>${u.allocated.toFixed(1)} GiB</td><td>${(u.allocated*u.peak/100).toFixed(1)} GiB</td><td class="underuse-value">${u.peak.toFixed(1)}%</td><td>${j.nodes}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">No memory-underutilized jobs match.</td></tr>';
+ document.querySelectorAll('.underuse-job').forEach(button=>{const index=Number(button.dataset.underuseSelect);button.onmouseenter=()=>{hovered=index;applyHighlight()};button.onmouseleave=()=>{hovered=null;applyHighlight()};button.onfocus=()=>{hovered=index;applyHighlight()};button.onblur=()=>{hovered=null;applyHighlight()};button.onclick=()=>pin(index)});
+ document.querySelectorAll('tr[data-underuse-job]').forEach(row=>row.classList.toggle('pinned',pinned===Number(row.dataset.underuseJob)));
+}
 
 
 function renderMap(){
@@ -122,6 +137,7 @@ function applyHighlight(){
  groupElements.forEach(el=>{el.hidden=![...el.querySelectorAll('.node')].some(n=>!n.hidden)});
  document.querySelectorAll('button.job-id').forEach(el=>el.setAttribute('aria-pressed',String(pinned===+el.dataset.job)));
  document.querySelectorAll('tr[data-job]').forEach(el=>el.classList.toggle('pinned',pinned===+el.dataset.job));
+ document.querySelectorAll('tr[data-underuse-job]').forEach(el=>el.classList.toggle('pinned',pinned===+el.dataset.underuseJob));
  $('focus').textContent=job?`${hovered!==null?'Preview':'Pinned'}: ${job.id} · ${job.nodes} nodes · ${job.cpus} CPUs · all other nodes are gray`:$('highlight').checked?'Hover a job ID below to preview; click to pin its spread.':'Highlighting is off. Turn it on to preview or pin a job’s spread.';
  if(!job&&cpuFilter)$('focus').textContent=`CPU filter: ${eligible.size} matching jobs · ${matched.size} nodes · other nodes and jobs are gray`;
  renderPanel(job);
@@ -137,14 +153,14 @@ function pin(index){
 function renderPanel(job){
  if(job){
   $('panel').innerHTML=`<h2>${esc(job.id)}</h2><p>${esc(job.user)} · ${esc(job.name)}<br>${category(job)} · ${job.nodes} nodes · ${job.cpus} CPUs</p><h3>CPUs on each node</h3><div class="mini-spread">`+job.placements.map(p=>`<div class="mini-node">${esc(p.node)}<b>${p.cpus}/${p.total}</b></div>`).join('')+`</div><p class="note">${pinned===job.index?'Pinned selection. Clear it or click the ID again to release.':'Hover preview. Click the job ID to keep this spread selected.'}</p>${telemetryDetail(job.placements.find(p=>p.node===(hoveredNode||selectedNode))?.node||job.placements[0]?.node||'',job)}`;
-  wireTelemetryHistory();return;
+  wireUnderuseJump();return;
  }
  const n=D.nodes.find(n=>n.name===(hoveredNode||selectedNode));
  if(!n){$('panel').innerHTML=`<h2>Explore the cluster</h2><p>${D.summary.partialNodes} partially allocated nodes<br>${D.summary.sharedNodes} nodes sharing multiple jobs<br>${D.summary.mixedTypeNodes} nodes hosting both job categories<br>${D.summary.memoryBlocked} nodes with free CPUs and no unallocated RAM</p><h3>Job spread</h3><p>The table below lists the exact CPU allocation on every node for each job. Hover to preview; click to pin. </p><p class="note">Click a node for its job list and CPU-ID grid.</p>`;return}
  const cells=Array.from({length:n.total},()=>[]);
  for(const p of n.jobs)for(const range of p.ids.split(',')){const a=range.split('-').map(Number);for(let i=a[0];i<=(a[1]??a[0]);i++)if(cells[i])cells[i].push(p.job)}
  $('panel').innerHTML=`<h2>${esc(n.name)}</h2><p>${esc(n.state)}<br>${n.allocated}/${n.total} CPUs allocated<br>${gib(n.memAllocated)}/${gib(n.mem)} GiB RAM reserved<br>${gib(n.memFree)} GiB unallocated RAM</p>${n.allocationDelta?`<p class="badge">Job details differ from CPUAlloc by ${n.allocationDelta} CPUs.</p>`:''}<h3>CPU IDs, left to right</h3><div class="cores">`+cells.map((js,i)=>`<div class="core" title="CPU ${i}: ${js.length?js.map(j=>esc(D.jobs[j].id)).join(', '):(masterQuery()?'other jobs or unallocated':'unallocated')}" style="background:${js.length?color(D.jobs[js[0]]):C.free}"></div>`).join('')+`</div><p class="note">Partitions: ${esc(n.partitions)}<br>Configured GRES: ${esc(n.gres)}</p>${telemetryDetail(n.name,null)}`+n.jobs.map(p=>{const j=D.jobs[p.job];return `<div class="job"><button class="panel-job" data-job="${p.job}">${esc(j.id)}</button> · ${esc(j.user)}<br>${p.cpus}/${n.total} CPUs here · ${gib(p.mem)} GiB<br>${j.nodes} total nodes</div>`}).join('');
- document.querySelectorAll('.panel-job').forEach(b=>b.onclick=()=>pin(+b.dataset.job));wireTelemetryHistory();
+ document.querySelectorAll('.panel-job').forEach(b=>b.onclick=()=>pin(+b.dataset.job));wireUnderuseJump();
 }
 
 function jobInSelectedGroup(job){
@@ -239,9 +255,10 @@ $('group').innerHTML='<option value="all">All</option>'+[...new Set(D.nodes.map(
 $('validation-title').textContent=`Snapshot validation: ${D.summary.mismatches.length} node differences, ${D.warnings.length} detail notes`;
 $('validation').innerHTML='<p>Collection: '+esc(D.started)+' to '+esc(D.ended)+'. Running-job counts exclude completing, suspended and configuring allocations. Heterogeneous-job components count as separate Slurm allocation records.</p>'+D.summary.mismatches.map(m=>`<p>${esc(m.node)}: job CPU details minus node CPUAlloc = ${m.delta}. Its bars show detailed job allocations.</p>`).join('')+D.warnings.map(w=>`<p>${esc(w)}</p>`).join('');
 $('mode').onchange=()=>{hovered=null;hoveredNode=null;renderMap()};
-$('group').onchange=()=>{hovered=null;if(pinned!==null&&!jobInSelectedGroup(D.jobs[pinned]))pinned=null;selectedNode=null;renderTable()};
+$('group').onchange=()=>{hovered=null;if(pinned!==null&&!jobInSelectedGroup(D.jobs[pinned]))pinned=null;selectedNode=null;renderTable();renderUnderuseTables()};
 for(const id of ['partial','highlight'])$(id).onchange=()=>{hovered=null;applyHighlight()};
 $('node-search').oninput=applyHighlight;
+$('underuse-search').oninput=renderUnderuseTables;
 $('job-type').onchange=renderTable;
 $('job-sort').onchange=()=>{const key=$('job-sort').value;tableSort.running={key,direction:numericSortKeys.has(key)?-1:1};updateSortHeaders();renderTable()};
 $('job-search').oninput=renderTable;
@@ -251,10 +268,10 @@ for(const id of ['cpu-min','cpu-max'])$(id).oninput=()=>{
  hovered=null;if(pinned!==null&&!jobInCpuRange(D.jobs[pinned]))pinned=null;renderTable();
 };
 $('clear').onclick=()=>{hovered=null;pinned=null;applyHighlight()};
-$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;renderAccountChart();for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';renderMap();renderTable()};
+$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;renderAccountChart();for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';$('underuse-search').value='';renderMap();renderTable();renderUnderuseTables()};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')$('clear').click()});
 $('download').onclick=()=>{const url=URL.createObjectURL(new Blob([csvText(filteredJobs())],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='slurm-job-allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-renderMap();renderTable();
+renderMap();renderTable();renderUnderuseTables();
 if(refreshSeconds>0)setTimeout(()=>location.reload(),refreshSeconds*1000);
 
 // Edge drag handles also support keyboard resizing in 20px increments.
@@ -300,7 +317,7 @@ function applyMasterUser(){
  mixedTypeNodes:D.nodes.filter(n=>n.jobs.some(p=>D.jobs[p.job].nodes===1)&&n.jobs.some(p=>D.jobs[p.job].nodes>1)).length,
  memoryBlocked:D.nodes.filter(n=>n.free>0&&n.memFree<=0).length,
  allocatedCPUs:D.nodes.reduce((sum,n)=>sum+n.jobs.reduce((a,p)=>a+p.cpus,0),0),totalCPUs:D.nodes.reduce((sum,n)=>sum+n.total,0)}:originalSummary;
- renderStats();renderMap();renderTable();renderPending();renderAccountChart();
+ renderStats();renderMap();renderTable();renderUnderuseTables();renderPending();renderAccountChart();
  if(query){
   $('focus').textContent=`User/account filter: ${query} · ${running.length} running jobs · ${D.nodes.length} nodes. Node capacity/free values include all users.`;
   if(!D.nodes.length)$('map').innerHTML='<p class="empty">No allocated nodes match this user or account.</p>';
