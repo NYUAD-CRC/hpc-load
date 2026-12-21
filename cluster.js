@@ -268,7 +268,7 @@ for(const id of ['cpu-min','cpu-max'])$(id).oninput=()=>{
  hovered=null;if(pinned!==null&&!jobInCpuRange(D.jobs[pinned]))pinned=null;renderTable();
 };
 $('clear').onclick=()=>{hovered=null;pinned=null;applyHighlight()};
-$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;setChartDisplayMode('pie');for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='category';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';$('underuse-search').value='';renderMap();renderTable();renderUnderuseTables()};
+$('reset').onclick=()=>{pendingPage=0;$('pending-chart-reason').value='all';accountChartSelection=null;setChartDisplayMode('pie');for(const table of ['running','pending'])for(const key of ['account','qos'])$(table+'-'+key).value='';tableSort.running={key:'nodes',direction:-1};tableSort.pending={key:'waitSeconds',direction:-1};updateSortHeaders();$('master-user').value='';applyMasterUser();$('pending-search').value='';$('pending-reason').value='all';$('pending-gpu').value='all';renderPending();$('cpu-min').value='';$('cpu-max').value='';$('cpu-error').textContent='';hovered=null;pinned=null;selectedNode=null;hoveredNode=null;$('mode').value='underuse';$('group').value='all';$('node-search').value='';$('partial').checked=false;$('highlight').checked=true;$('job-search').value='';$('job-type').value='all';$('job-sort').value='nodes';$('underuse-search').value='';renderMap();renderTable();renderUnderuseTables()};
 document.addEventListener('keydown',event=>{if(event.key==='Escape')$('clear').click()});
 $('download').onclick=()=>{const url=URL.createObjectURL(new Blob([csvText(filteredJobs())],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='slurm-job-allocations.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 renderMap();renderTable();renderUnderuseTables();
@@ -512,6 +512,15 @@ function accountGroupColor(name){
  }
  return accountGroupColor.colors.get(name)||'#829bb8';
 }
+function accountPieUserColor(group,index){
+ const base=accountGroupColor(group);
+ const match=/hsl\(([\d.]+),([\d.]+)%,([\d.]+)%\)/.exec(base);
+ if(!match)return base;
+ const hue=Number(match[1]),saturation=Number(match[2]),lightness=Number(match[3]);
+ const shade=[-13,14,-4,24,-21,8,-9,19][index%8];
+ const cycle=Math.floor(index/8),adjust=cycle%2?5:-5;
+ return `hsl(${(hue+(cycle%3-1)*5+360)%360},${Math.min(86,Math.max(52,saturation+adjust))}%,${Math.min(78,Math.max(30,lightness+shade))}%)`;
+}
 function renderAccountPie(rows,metric,unit){
  const total=rows.reduce((sum,a)=>sum+a.cpus,0),jobs=rows.reduce((sum,a)=>sum+a.jobs,0);
  if(!rows.length||total<=0)return '<p class="chart-pie-empty">No matching jobs with a positive resource total.</p>';
@@ -526,7 +535,7 @@ function renderAccountPie(rows,metric,unit){
   a.users.forEach((u,k)=>{
    const userWidth=width*u.cpus/a.cpus,userEnd=userAngle+userWidth;
    if(userWidth>0){const label=`${a.name} / ${u.name}: ${u.cpus.toLocaleString()} ${metric} ${unit} · ${u.jobs.toLocaleString()} jobs · ${(u.cpus/a.cpus*100).toFixed(1)}% of group`;
-    outer+=`<path class="account-pie-slice account-pie-user-slice${selected&&accountChartSelection.user===u.name?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" data-user-row="${k}" d="${fairshareArc(userAngle,Math.min(userEnd,userAngle+359.999),111,149)}" fill="${accountUserColor(u.name)}" aria-label="${esc(label)}"/>`;
+    outer+=`<path class="account-pie-slice account-pie-user-slice${selected&&accountChartSelection.user===u.name?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" data-user-row="${k}" d="${fairshareArc(userAngle,Math.min(userEnd,userAngle+359.999),111,149)}" fill="${accountPieUserColor(a.name,k)}" aria-label="${esc(label)}"/>`;
    }userAngle=userEnd;
   });
  });
