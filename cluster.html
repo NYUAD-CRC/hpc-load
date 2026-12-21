@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Slurm job distribution</title>
-<script src="cluster-boot.js?v=1797851000"></script>
+<script src="cluster-boot.js?v=1797851626"></script>
 <style>
 :root{color-scheme:dark;font:14px system-ui,sans-serif;color:#e8eef8;background:#0d1626}*{box-sizing:border-box}body{margin:0}header,main{padding:22px 28px;max-width:1800px;margin:auto}h1{font-size:29px;margin:0}h2{font-size:20px;margin:0 0 12px}h3{font-size:15px;margin:16px 0 8px}p{line-height:1.5;color:#b8c7dc;margin:8px 0}a{color:#9ec8ff}button,input,select{font:inherit;color:inherit;border:1px solid #415675;background:#15263f;border-radius:5px;padding:7px 9px}button{cursor:pointer}button:hover{background:#29405f}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #ffc96b;outline-offset:2px}input[type=search]{min-width:200px}input[type=checkbox]{accent-color:#69aaff}.stats{display:flex;gap:35px;flex-wrap:wrap;margin-top:18px}.stat b{font-size:28px;display:block}.stat span,.note{font-size:12px;color:#acbfd9}.stage{position:relative;background:#0d1626;z-index:3;padding:10px 0 15px;border-bottom:1px solid #40516b}.toolbar,.legend,.table-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.toolbar{padding:8px 0}.legend{font-size:12px;margin:8px 0}.swatch{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:5px;border-radius:2px}.map-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px}.map-viewport,.panel{height:43vh;min-height:230px;max-height:600px;overflow:auto;border:1px solid #2c4160;border-radius:7px;padding:12px;scrollbar-gutter:stable}.panel{background:#14243a;font-size:12px}.node-group h3{margin:8px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px}.node{background:#1a2b43;border:1px solid #40516b;border-radius:5px;padding:6px;cursor:pointer;transition:opacity .1s}.node.restricted{border-color:#d98b96}.node.is-muted{filter:grayscale(1);opacity:.16}.node.is-match{border-color:#ffd06c}.node.selected{outline:2px solid #71b8ff}.node[hidden]{display:none}.node-name{display:flex;justify-content:space-between;font-size:11px;gap:4px}.node-name small{color:#acbfd9}.bar{height:14px;display:flex;background:#415069;margin-top:6px;overflow:hidden}.segment{height:100%;box-shadow:inset -1px 0 #10203099}.segment.is-muted{background:#647084!important;opacity:.2}.mem{height:3px;background:#415069;margin-top:5px}.mem>div{height:100%;background:#2dd4bf}.free-label{font-size:9px;color:#b2c5df;margin-top:5px}.focusline{min-height:24px;color:#ffd06c;margin:5px 0}.mini-spread{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:5px}.mini-node{font-size:11px;background:#203752;border:1px solid #587498;border-radius:4px;padding:5px}.mini-node b{display:block;color:#ffd06c}.panel .job{padding:8px 0;border-bottom:1px solid #3d526f;line-height:1.6}.cores{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;margin:8px 0}.core{aspect-ratio:1}.table-section{padding-top:24px}.table-controls{margin:12px 0}.table-wrap{max-height:52vh;overflow:auto;border:1px solid #3c506e;border-radius:6px}table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;background:#1b2e49;position:sticky;top:0;z-index:1;white-space:nowrap;padding:11px 9px}td{padding:9px;vertical-align:top;border-top:1px solid #2b3f5b}tbody tr:hover{background:#14253d}tbody tr.pinned{background:#23364e}td.numeric{text-align:right;font-variant-numeric:tabular-nums}.job-id{border:0;padding:0;background:none;color:#9fc8ff;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}.job-id:hover{background:none;color:#ffd06c}.job-id[aria-pressed=true]{color:#ffd06c}.allocations{display:flex;gap:4px;flex-wrap:wrap;min-width:280px}.allocation{font-size:11px;background:#1d314b;border:1px solid #405776;border-radius:4px;padding:3px 6px;white-space:nowrap}.job-name{max-width:230px;overflow-wrap:anywhere}.empty{padding:24px}.badge{font-size:10px;color:#ffd06c}.validation{padding:16px 0;font-size:12px}footer{font-size:12px;color:#adc0d9;line-height:1.6;padding:16px 0 28px}@media(max-width:900px){header,main{padding:14px}.map-layout{grid-template-columns:minmax(0,1fr) 230px}.stage{position:relative}.stats{gap:20px}.toolbar{font-size:12px}}@media(max-width:600px){.map-layout{grid-template-columns:1fr}.panel{height:auto;max-height:230px;min-height:90px}.map-viewport{height:45vh}.allocations{min-width:200px}}
 
@@ -372,27 +372,27 @@ header .stat{padding:14px 16px;border-right:1px solid #30445f}header .stat:last-
 .chart-view-toggle button[aria-pressed="true"]{background:#355779;color:#fff;box-shadow:0 2px 8px #0004}
 .chart-view-toggle button:hover:not([aria-pressed="true"]){background:#263b54;color:#e9f2fe}
 .allocated-chart-pair .chart-pie{display:grid;grid-template-columns:minmax(245px,1.15fr) minmax(150px,.85fr);gap:12px;align-items:center;min-height:410px;padding:12px;width:100%}
-.account-pie-figure{min-width:0;display:flex;justify-content:center;align-items:center}
-.account-pie-figure svg{width:100%;max-width:330px;height:auto;overflow:visible;filter:drop-shadow(0 9px 15px #0003)}
-.account-pie-slice{cursor:pointer;stroke:#101d30;stroke-width:1.5;transition:filter .16s,opacity .16s,stroke-width .16s}
+.account-pie-figure{min-width:0;display:flex;justify-content:center;align-items:center;border-radius:50%;background:radial-gradient(circle at center,color-mix(in srgb,var(--chart-accent) 12%,transparent),transparent 66%)}
+.account-pie-figure svg{width:100%;max-width:338px;height:auto;overflow:visible;filter:drop-shadow(0 11px 17px #0005)}
+.account-pie-halo{fill:none;stroke:var(--chart-accent);stroke-opacity:.25;stroke-width:1}.account-pie-slice{cursor:pointer;stroke:#101d30;stroke-width:1.5;stroke-linejoin:round;transition:filter .18s,opacity .18s,stroke-width .18s}.account-pie-group-slice{stroke-width:2.2}.account-pie-user-slice{stroke-width:.8}.account-pie-slice.is-dimmed{opacity:.23}
 .account-pie-slice:hover,.account-pie-slice:focus-visible,.account-pie-slice.is-selected{filter:brightness(1.16) saturate(1.15);stroke:#fff;stroke-width:3;outline:none}
-.account-pie-figure:has(.account-pie-slice:hover) .account-pie-slice:not(:hover){opacity:.72}
-.account-pie-center{fill:#12243a;stroke:#7f9bbf55;stroke-width:1}
-.account-pie-center-value{fill:#f0f6ff;font-size:24px;font-weight:800;text-anchor:middle;font-variant-numeric:tabular-nums}
-.account-pie-center-unit{fill:#9db7d1;font-size:11px;font-weight:700;text-anchor:middle;text-transform:uppercase;letter-spacing:.08em}
+
+.account-pie-center{fill:#12243a;stroke:var(--chart-accent);stroke-opacity:.52;stroke-width:1.5;filter:drop-shadow(0 2px 5px #0004)}
+.account-pie-center-value{fill:#f0f6ff;font-size:25px;font-weight:820;text-anchor:middle;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.account-pie-center-unit{fill:#a9c3dc;font-size:10px;font-weight:750;text-anchor:middle;letter-spacing:.02em}
 .account-pie-center-jobs{fill:#f2c688;font-size:11px;font-weight:700;text-anchor:middle}
 .account-pie-legend{min-width:0;max-height:348px;overflow:auto;display:grid;align-content:start;gap:5px;padding-right:4px;scrollbar-color:#55718c transparent}
-.account-pie-legend button{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:1px solid #48617c55;border-radius:7px;background:#ffffff06;text-align:left;font-size:11px;transition:background .16s,border-color .16s}
-.account-pie-legend button:hover,.account-pie-legend button:focus-visible,.account-pie-legend button.is-selected{background:#ffffff12;border-color:var(--chart-accent)}
-.account-pie-legend i{flex:none;width:9px;height:9px;border-radius:3px}
-.account-pie-legend .account-pie-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.account-pie-legend b{font-variant-numeric:tabular-nums;color:#edf5ff}
-.account-pie-legend small{font-size:9px;color:#d8ae73;white-space:nowrap}
+.account-pie-legend button{display:grid;grid-template-columns:11px minmax(0,1fr) auto;grid-template-rows:auto auto 3px;align-items:center;column-gap:8px;row-gap:4px;width:100%;padding:8px;border:1px solid #48617c66;border-radius:9px;background:linear-gradient(120deg,#ffffff09,#ffffff04);text-align:left;font-size:11px;transition:background .16s,border-color .16s,transform .16s}
+.account-pie-legend button:hover,.account-pie-legend button:focus-visible,.account-pie-legend button.is-selected{background:#ffffff16;border-color:var(--chart-accent);transform:translateX(2px)}
+.account-pie-legend .account-pie-swatch{grid-column:1;grid-row:1;width:11px;height:11px;border-radius:4px;box-shadow:0 0 0 2px #ffffff17}
+.account-pie-legend .account-pie-name{grid-column:2;grid-row:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.account-pie-legend b{grid-column:3;grid-row:1;font-variant-numeric:tabular-nums;color:#edf5ff}
+.account-pie-legend small{grid-column:2/4;grid-row:2;font-size:10px;color:#b6c8dd;white-space:nowrap}.account-pie-meter{grid-column:1/4;grid-row:3;height:3px;background:#ffffff15;border-radius:4px;overflow:hidden}.account-pie-meter span{display:block;height:100%;border-radius:4px;min-width:2px}
 .allocated-chart-pair .chart-pie-empty{grid-column:1/-1;text-align:center;color:#a8bad1;padding:50px 20px}
 [data-theme="light"] .chart-view-toggle{background:#e9f0f8;border-color:#c7d7e8}
 [data-theme="light"] .chart-view-toggle button{color:#52657e}
 [data-theme="light"] .chart-view-toggle button[aria-pressed="true"]{background:#2f6da7;color:#fff;box-shadow:0 2px 6px #18325222}
-[data-theme="light"] .account-pie-slice{stroke:#fff}
+[data-theme="light"] .account-pie-slice{stroke:#fff}[data-theme="light"] .account-pie-meter{background:#d7e2ee}
 [data-theme="light"] .account-pie-center{fill:#f7faff;stroke:#c7d7e8}
 [data-theme="light"] .account-pie-center-value{fill:#1f3651}
 [data-theme="light"] .account-pie-center-unit{fill:#5b718b}
@@ -400,9 +400,9 @@ header .stat{padding:14px 16px;border-right:1px solid #30445f}header .stat:last-
 [data-theme="light"] .account-pie-legend button{background:#ffffffbb;border-color:#cfdded}
 [data-theme="light"] .account-pie-legend button:hover{background:#eef5fd}
 [data-theme="light"] .account-pie-legend b{color:#203b58}
-[data-theme="light"] .account-pie-legend small{color:#95602a}
+[data-theme="light"] .account-pie-legend small{color:#657b94}
 @media(max-width:650px){.allocated-chart-pair .chart-pie{grid-template-columns:1fr;max-height:none}.account-pie-legend{grid-template-columns:repeat(2,minmax(0,1fr));max-height:180px}.account-pie-figure svg{max-width:280px}}
-@media(prefers-reduced-motion:reduce){.account-pie-slice,.account-pie-legend button{transition:none}}
+@media(prefers-reduced-motion:reduce){.account-pie-slice,.account-pie-legend button{transition:none!important;transform:none!important}}
 </style></head><body>
 <div class="dashboard-shell">
 <aside class="dashboard-toc" id="dashboard-toc" aria-label="Dashboard table of contents">
@@ -466,4 +466,4 @@ header .stat{padding:14px 16px;border-right:1px solid #30445f}header .stat:last-
 </section><div class="dashboard-section-break">Review and diagnostics</div><section class="diagnostics-section" id="diagnostics"><div class="diagnostics-head"><div><h2>Diagnostics</h2><p class="note">Queue patterns, placement and monitoring signals. Each report run adds a sample; the latest 72 hours are retained.</p></div><span class="note" id="diagnostics-count"></span></div><div class="diagnostics-grid" id="diagnostics-grid"></div><details class="diagnostics-method"><summary>How these checks work and what they cannot show</summary><p>Possible array candidates are separate pending jobs with the same user, account, name, QoS and resource request, submitted within 15 minutes. Arrays are excluded. Matching metadata does not establish identical scripts or dependencies. Submission bursts use pending jobs still in each snapshot, so jobs that already left the queue are not counted. Low GPU activity is one sample only. Job failure counts use a rolling 24-hour accounting window, refreshed at most hourly. Trends are cluster-wide even when the search filter is active. Controller RPC and scheduler-cycle metrics need separate collection before they can be diagnosed. The hosted page checks for a refreshed report every five minutes.</p></details></section><details class="validation"><summary id="validation-title">Snapshot validation</summary><div id="validation"></div></details>
 </main>
 </div></div>
-<script src="cluster-data.js?v=1797851000"></script><script src="cluster.js?v=1797851000"></script><script src="cluster-gpu.js?v=1797851000"></script></body></html>
+<script src="cluster-data.js?v=1797851626"></script><script src="cluster.js?v=1797851626"></script><script src="cluster-gpu.js?v=1797851626"></script></body></html>

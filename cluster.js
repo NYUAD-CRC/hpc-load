@@ -502,8 +502,15 @@ $('pending-chart-reason').onchange=()=>{renderPendingAccountChart();};
 $('pending-account-chart-clear').onclick=()=>{accountChartSelection=null;renderTable();renderPending();renderAccountChart();};
 
 function accountGroupColor(name){
- let hash=5381;for(const character of name)hash=((hash*33)^character.charCodeAt(0))>>>0;
- return `hsl(${hash%360},68%,58%)`;
+ if(!accountGroupColor.colors){
+  const names=[...new Set([...D.jobs,...(D.pendingJobs||[])].map(job=>{
+   const account=job.account||'Unknown',qos=job.qos||'';
+   const condo=account.startsWith('condo_')?account.slice(6):(D.condoQos||[]).includes(qos)?qos:null;
+   return condo?'Condo · '+condo:account;
+  }))].sort(compare);
+  accountGroupColor.colors=new Map(names.map((value,index)=>[value,`hsl(${(index*137.508+198)%360},${61+(index%3)*7}%,${48+(Math.floor(index/3)%3)*5}%)`]));
+ }
+ return accountGroupColor.colors.get(name)||'#829bb8';
 }
 function renderAccountPie(rows,metric,unit){
  const total=rows.reduce((sum,a)=>sum+a.cpus,0),jobs=rows.reduce((sum,a)=>sum+a.jobs,0);
@@ -514,17 +521,18 @@ function renderAccountPie(rows,metric,unit){
   angle=end;if(width<=0)return;
   const selected=accountChartSelection?.account===a.name;
   const groupLabel=`${a.name}: ${a.cpus.toLocaleString()} ${metric} ${unit} · ${a.jobs.toLocaleString()} jobs · ${(a.cpus/total*100).toFixed(1)}% of chart`;
-  inner+=`<path class="account-pie-slice${selected?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" d="${fairshareArc(start,Math.min(end,start+359.999),53,94)}" fill="${color}" aria-label="${esc(groupLabel)}"/>`;
+  inner+=`<path class="account-pie-slice account-pie-group-slice${selected?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" d="${fairshareArc(start,Math.min(end,start+359.999),61,103)}" fill="${color}" aria-label="${esc(groupLabel)}"/>`;
   let userAngle=start;
   a.users.forEach((u,k)=>{
    const userWidth=width*u.cpus/a.cpus,userEnd=userAngle+userWidth;
    if(userWidth>0){const label=`${a.name} / ${u.name}: ${u.cpus.toLocaleString()} ${metric} ${unit} · ${u.jobs.toLocaleString()} jobs · ${(u.cpus/a.cpus*100).toFixed(1)}% of group`;
-    outer+=`<path class="account-pie-slice${selected&&accountChartSelection.user===u.name?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" data-user-row="${k}" d="${fairshareArc(userAngle,Math.min(userEnd,userAngle+359.999),101,145)}" fill="${accountUserColor(u.name)}" aria-label="${esc(label)}"/>`;
+    outer+=`<path class="account-pie-slice account-pie-user-slice${selected&&accountChartSelection.user===u.name?' is-selected':''}" tabindex="0" role="button" data-account-row="${i}" data-user-row="${k}" d="${fairshareArc(userAngle,Math.min(userEnd,userAngle+359.999),111,149)}" fill="${accountUserColor(u.name)}" aria-label="${esc(label)}"/>`;
    }userAngle=userEnd;
   });
  });
- const legend=rows.map((a,i)=>`<button type="button" data-account-row="${i}" class="${accountChartSelection?.account===a.name?'is-selected':''}" aria-label="${esc(a.name+': '+a.cpus.toLocaleString()+' '+unit+' across '+a.jobs.toLocaleString()+' jobs')}" title="${esc(a.name+': '+a.jobs.toLocaleString()+' jobs')}"><i style="background:${accountGroupColor(a.name)}"></i><span class="account-pie-name">${esc(a.name)}</span><b>${a.cpus.toLocaleString()}</b><small>${a.jobs.toLocaleString()}j</small></button>`).join('');
- return `<div class="account-pie-figure"><svg viewBox="0 0 340 340" role="group" aria-label="${metric} ${unit} by account or condo, with users in the outer ring">${inner}${outer}<circle class="account-pie-center" cx="170" cy="170" r="47"/><text class="account-pie-center-value" x="170" y="163">${total.toLocaleString()}</text><text class="account-pie-center-unit" x="170" y="183">${unit}</text><text class="account-pie-center-jobs" x="170" y="201">${jobs.toLocaleString()} jobs</text></svg></div><div class="account-pie-legend" aria-label="Account and condo totals">${legend}</div>`;
+ const legend=rows.map((a,i)=>{const share=100*a.cpus/total,color=accountGroupColor(a.name);return `<button type="button" data-account-row="${i}" class="${accountChartSelection?.account===a.name?'is-selected':''}" aria-label="${esc(a.name+': '+a.cpus.toLocaleString()+' '+unit+' across '+a.jobs.toLocaleString()+' jobs, '+share.toFixed(1)+'% of chart')}" title="${esc(a.name+': '+a.jobs.toLocaleString()+' jobs')}"><i class="account-pie-swatch" style="background:${color}"></i><span class="account-pie-name">${esc(a.name)}</span><b>${a.cpus.toLocaleString()}</b><small>${share.toFixed(1)}% · ${a.jobs.toLocaleString()}j</small><span class="account-pie-meter"><span style="width:${share}%;background:${color}"></span></span></button>`}).join('');
+ const totalText=total.toLocaleString(),fontSize=totalText.length>8?17:totalText.length>6?20:25;
+ return `<div class="account-pie-figure"><svg viewBox="0 0 340 340" role="group" aria-label="${metric} ${unit} by account or condo, with users in the outer ring"><circle class="account-pie-halo" cx="170" cy="170" r="153"/>${inner}${outer}<circle class="account-pie-center" cx="170" cy="170" r="55"/><text class="account-pie-center-value" data-pie-center-value x="170" y="160" style="font-size:${fontSize}px">${totalText}</text><text class="account-pie-center-unit" data-pie-center-unit x="170" y="181">${unit}</text><text class="account-pie-center-jobs" data-pie-center-jobs x="170" y="201">${jobs.toLocaleString()} jobs</text></svg></div><div class="account-pie-legend" aria-label="Account and condo totals">${legend}</div>`;
 }
 function setChartDisplayMode(mode){
  chartDisplayMode=mode==='pie'?'pie':'bars';
@@ -547,10 +555,14 @@ function polishAccountChart(id,rows,metric,unit='CPUs'){
  if(chartDisplayMode==='pie'){
   chart.classList.remove('chart-vertical');chart.classList.add('chart-pie');
   chart.innerHTML=renderAccountPie(rows,metric,unit);
+  const centerValue=chart.querySelector('[data-pie-center-value]'),centerUnit=chart.querySelector('[data-pie-center-unit]'),centerJobs=chart.querySelector('[data-pie-center-jobs]');
+  const restore=()=>{if(!centerValue)return;centerValue.textContent=total.toLocaleString();centerValue.style.fontSize=(centerValue.textContent.length>8?17:centerValue.textContent.length>6?20:25)+'px';centerUnit.textContent=unit;centerJobs.textContent=totalJobs.toLocaleString()+' jobs';chart.querySelectorAll('.account-pie-slice').forEach(slice=>slice.classList.remove('is-dimmed'));};
   chart.querySelectorAll('.account-pie-slice,.account-pie-legend button').forEach(element=>{
    const a=rows[Number(element.dataset.accountRow)],u=element.hasAttribute('data-user-row')?a.users[Number(element.dataset.userRow)]:null;
    const show=event=>{
     const amount=u?u.cpus:a.cpus,count=u?u.jobs:a.jobs,share=u?100*u.cpus/a.cpus:100*a.cpus/Math.max(1,total);
+    if(centerValue){const label=u?u.name:a.name,display=label.length>15?label.slice(0,14)+'…':label;centerValue.textContent=amount.toLocaleString();centerValue.style.fontSize=(centerValue.textContent.length>8?17:centerValue.textContent.length>6?20:25)+'px';centerUnit.textContent=display;centerJobs.textContent=count.toLocaleString()+' jobs';}
+    chart.querySelectorAll('.account-pie-slice').forEach(slice=>slice.classList.toggle('is-dimmed',slice.dataset.accountRow!==element.dataset.accountRow));
     tip.innerHTML=`<strong>${esc(a.name)}</strong>${u?`<span class="tip-user">${esc(u.name)}</span>`:''}<br><b>${amount.toLocaleString()}</b> ${metric} ${unit}<br>${share.toFixed(1)}% of ${u?'group':'chart'} · ${count.toLocaleString()} jobs<br><small>Click to filter job tables</small>`;
     tip.hidden=false;const rect=element.getBoundingClientRect();
     const x=event.clientX||rect.left,y=event.clientY||rect.bottom;
@@ -559,7 +571,7 @@ function polishAccountChart(id,rows,metric,unit='CPUs'){
     $(id+'-detail').textContent=element.getAttribute('aria-label')||element.title;
    };
    element.addEventListener('pointerenter',show);element.addEventListener('pointermove',show);element.addEventListener('focus',show);
-   for(const event of ['pointerleave','blur','click'])element.addEventListener(event,()=>{tip.hidden=true;});
+   for(const event of ['pointerleave','blur','click'])element.addEventListener(event,()=>{tip.hidden=true;restore();});
    if(element.tagName.toLowerCase()==='path')element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();element.click()}});
   });
   return;
